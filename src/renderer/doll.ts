@@ -1,6 +1,8 @@
 import * as PIXI from "pixi.js";
 import type { AppSettingsSnapshot, Live2DRendererConfig, Live2DTransform } from "../shared/contracts";
 
+type FaceEmotion = "neutral" | "excited" | "confused" | "sad";
+
 type Live2DWindow = Window & typeof globalThis & {
   PIXI?: typeof PIXI;
   Live2DCubismCore?: unknown;
@@ -140,6 +142,139 @@ function fitModel(app: PIXI.Application, model: any, transform: Live2DTransform)
   model.position.set(app.renderer.width / 2 + transform.offsetX, app.renderer.height * 0.78 + transform.offsetY);
 }
 
+function inferEmotion(text: string): FaceEmotion {
+  const normalized = text.toLowerCase();
+  if (normalized.includes("sorry")) {
+    return "sad";
+  }
+  if (text.includes("!")) {
+    return "excited";
+  }
+  if (text.includes("?")) {
+    return "confused";
+  }
+  return "neutral";
+}
+
+class Live2DFaceAnimator {
+  private speaking = false;
+  private emotion: FaceEmotion = "neutral";
+  private mouthValue = 0;
+  private raf = 0;
+  private readonly phase = Math.random() * Math.PI * 2;
+  private readonly parameterAvailability = new Map<string, boolean>();
+
+  constructor(private readonly model: any) {
+    this.tick = this.tick.bind(this);
+    this.raf = window.requestAnimationFrame(this.tick);
+  }
+
+  setSpeaking(next: boolean): void {
+    this.speaking = next;
+    if (!next) {
+      this.mouthValue = 0;
+      this.applyParam("ParamMouthOpenY", 0);
+    }
+  }
+
+  setEmotionFromText(text: string): void {
+    this.emotion = inferEmotion(text);
+  }
+
+  dispose(): void {
+    window.cancelAnimationFrame(this.raf);
+    this.applyParam("ParamMouthOpenY", 0);
+  }
+
+  private tick(time: number): void {
+    const targetMouth = this.speaking ? this.computeMouth(time) : 0;
+    this.mouthValue += (targetMouth - this.mouthValue) * 0.22;
+    this.applyEmotion(time);
+    this.applyParam("ParamMouthOpenY", Math.max(0, Math.min(1, this.mouthValue)));
+    this.raf = window.requestAnimationFrame(this.tick);
+  }
+
+  private computeMouth(time: number): number {
+    const t = time / 1000;
+    const base = 0.16 + 0.24 * ((Math.sin(t * 8 + this.phase) + 1) / 2);
+    const cadence = 0.38 + 0.62 * ((Math.sin(t * 5.1 + this.phase * 0.7) + 1) / 2);
+    const drift = 0.08 * ((Math.sin(t * 13.4 + this.phase * 1.3) + 1) / 2);
+    return Math.min(1, base * cadence + drift);
+  }
+
+  private applyEmotion(time: number): void {
+    const sway = Math.sin(time / 1000 + this.phase);
+    const values: Record<FaceEmotion, Record<string, number>> = {
+      neutral: {
+        ParamEyeSmile: 0,
+        ParamMouthSmile: 0.1,
+        ParamBrowLY: 0,
+        ParamBrowRY: 0,
+        ParamAngleX: 0,
+        ParamAngleY: 0
+      },
+      excited: {
+        ParamEyeSmile: 0.8,
+        ParamMouthSmile: 0.65,
+        ParamBrowLY: 0.2,
+        ParamBrowRY: 0.2,
+        ParamAngleX: sway * 4,
+        ParamAngleY: -1.5
+      },
+      confused: {
+        ParamEyeSmile: 0.05,
+        ParamMouthSmile: -0.05,
+        ParamBrowLY: 0.35,
+        ParamBrowRY: -0.2,
+        ParamAngleX: -3,
+        ParamAngleY: 2.5
+      },
+      sad: {
+        ParamEyeSmile: 0,
+        ParamMouthSmile: -0.45,
+        ParamBrowLY: -0.35,
+        ParamBrowRY: -0.35,
+        ParamAngleX: 0,
+        ParamAngleY: 4
+      }
+    };
+
+    for (const [id, value] of Object.entries(values[this.emotion])) {
+      this.applyParam(id, value);
+    }
+  }
+
+  private applyParam(id: string, value: number): void {
+    if (!this.hasParam(id)) return;
+    try {
+      this.model.setParameterValueById(id, value);
+    } catch {
+      // Missing or incompatible parameters are ignored for MVP robustness.
+    }
+  }
+
+  private hasParam(id: string): boolean {
+    if (this.parameterAvailability.has(id)) {
+      return this.parameterAvailability.get(id) ?? false;
+    }
+
+    try {
+      const coreModel = this.model?.internalModel?.coreModel;
+      const available =
+        Boolean(coreModel) &&
+        typeof coreModel.getParameterIndex === "function" &&
+        coreModel.getParameterIndex(id) >= 0;
+      this.parameterAvailability.set(id, available);
+      return available;
+    } catch {
+      this.parameterAvailability.set(id, false);
+      return false;
+    }
+  }
+}
+
+let faceAnimator: Live2DFaceAnimator | null = null;
+
 async function mountLive2D(canvas: HTMLCanvasElement, live2d: Live2DRendererConfig, transform: Live2DTransform): Promise<{ model: any }> {
   const live2dWindow = window as Live2DWindow;
   // expose PIXI so the plugin can hook into ticker automatically
@@ -204,6 +339,8 @@ async function bootstrapDollRenderer(): Promise<void> {
     }
 
     const { model } = await mountLive2D(live2dCanvas, bootstrap.live2d, bootstrap.live2dTransform);
+    faceAnimator?.dispose();
+    faceAnimator = new Live2DFaceAnimator(model);
     live2dCanvas.hidden = false;
     if (placeholder) placeholder.hidden = true;
 
@@ -230,6 +367,8 @@ async function bootstrapDollRenderer(): Promise<void> {
     });
   } catch (error) {
     console.error("[live2d] Live2D renderer failed", error);
+    faceAnimator?.dispose();
+    faceAnimator = null;
     live2dCanvas.hidden = true;
     if (placeholder) placeholder.hidden = false;
   }
@@ -246,6 +385,14 @@ function applySettings(settings: AppSettingsSnapshot): void {
 
 window.clawdoll.onSettings((settings) => {
   applySettings(settings);
+});
+window.clawdoll.onTtsState((state) => {
+  faceAnimator?.setSpeaking(state.speaking);
+});
+window.clawdoll.onUiChatStatus((event) => {
+  if (event.state === "final" && event.text) {
+    faceAnimator?.setEmotionFromText(event.text);
+  }
 });
 
 let hoverTimer: number | null = null;

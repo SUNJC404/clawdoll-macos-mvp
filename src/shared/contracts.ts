@@ -15,9 +15,16 @@ export interface BubbleWindowConfig {
   width: number;
 }
 
+export interface TtsSettings {
+  enabled: boolean;
+  voice: string;
+  rate: number;
+}
+
 export interface AppSettingsSnapshot {
   live2dModel3JsonPath?: string;
   bubble: BubbleWindowConfig;
+  tts: TtsSettings;
   noModelMode: boolean;
 }
 
@@ -30,6 +37,11 @@ export interface Live2DTransform {
   scale: number;
   offsetX: number;
   offsetY: number;
+}
+
+export interface TtsStateEvent {
+  speaking: boolean;
+  runId: string | null;
 }
 
 export interface GatewayStateSnapshot {
@@ -113,6 +125,9 @@ export interface SetHoverStateInput {
 
 export interface ClawdollApi {
   getBootstrap(): Promise<BootstrapPayload>;
+  getTtsSettings(): Promise<TtsSettings>;
+  setTtsSettings(input: Partial<TtsSettings>): Promise<TtsSettings>;
+  speakTest(): Promise<string | null>;
   setLive2DTransform(input: Partial<Live2DTransform>): Promise<Live2DTransform>;
   resetLive2DTransform(): Promise<Live2DTransform>;
   setBubbleConfig(input: Partial<BubbleWindowConfig>): Promise<BubbleWindowConfig>;
@@ -142,5 +157,6 @@ export interface ClawdollApi {
   onUiChatStatus(listener: (event: UiChatStatusEvent) => void): () => void;
   onSettings(listener: (settings: AppSettingsSnapshot) => void): () => void;
   onLive2DTransform(listener: (state: Live2DTransform) => void): () => void;
+  onTtsState(listener: (state: TtsStateEvent) => void): () => void;
   importLive2DModel(): Promise<{ ok: boolean; path?: string; error?: string }>;
 }

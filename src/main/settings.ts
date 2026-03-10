@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { BubbleWindowConfig } from "../shared/contracts";
+import type { BubbleWindowConfig, TtsSettings } from "../shared/contracts";
+import { getDefaultTtsVoiceName } from "./tts";
 
 export interface ClawdollSettings {
   live2dModel3JsonPath?: string;
   bubble: BubbleWindowConfig;
+  tts: TtsSettings;
   bubbleWindow?: {
     x: number;
     y: number;
@@ -39,6 +41,17 @@ export const DEFAULT_LIVE2D_TRANSFORM = {
   offsetY: 0
 };
 
+export const DEFAULT_TTS_SETTINGS: TtsSettings = {
+  enabled: true,
+  voice: getDefaultTtsVoiceName(),
+  rate: 180
+};
+
+const DEFAULT_BUBBLE_WINDOW_POSITION = {
+  x: 120,
+  y: 120
+};
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
@@ -51,6 +64,14 @@ function normalizeBubbleConfig(value: Partial<BubbleWindowConfig> | undefined): 
   };
 }
 
+function normalizeTtsSettings(value: Partial<TtsSettings> | undefined): TtsSettings {
+  return {
+    enabled: value?.enabled !== false,
+    voice: typeof value?.voice === "string" && value.voice.trim() ? value.voice.trim() : DEFAULT_TTS_SETTINGS.voice,
+    rate: clamp(Math.round(value?.rate ?? DEFAULT_TTS_SETTINGS.rate), 120, 360)
+  };
+}
+
 function normalizeSettings(value: Partial<ClawdollSettings> | undefined): ClawdollSettings {
   const dollWindow = value?.dollWindow;
   const live2dTransform = value?.live2dTransform;
@@ -60,9 +81,20 @@ function normalizeSettings(value: Partial<ClawdollSettings> | undefined): Clawdo
   return {
     live2dModel3JsonPath: typeof value?.live2dModel3JsonPath === "string" ? value.live2dModel3JsonPath : undefined,
     bubble: normalizeBubbleConfig(value?.bubble),
+    tts: normalizeTtsSettings(value?.tts),
     bubbleWindow: {
-      x: clamp(Math.round(bubbleWindow?.x ?? 120), -10000, 10000),
-      y: clamp(Math.round(bubbleWindow?.y ?? 120), -10000, 10000)
+      x: clamp(Math.round(bubbleWindow?.x ?? DEFAULT_BUBBLE_WINDOW_POSITION.x), -10000, 10000),
+      y: clamp(
+        Math.round(
+          typeof bubbleWindow?.y === "number"
+            ? bubbleWindow.y
+            : typeof bubbleWindow?.bottom === "number"
+              ? bubbleWindow.bottom - 92
+              : DEFAULT_BUBBLE_WINDOW_POSITION.y
+        ),
+        -10000,
+        10000
+      )
     },
     dollWindow: {
       width: clamp(Math.round(dollPos?.width ?? DEFAULT_DOLL_WINDOW_SIZE.width), 60, 960),

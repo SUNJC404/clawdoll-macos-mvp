@@ -19,6 +19,9 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 
 const api: ClawdollApi = {
   getBootstrap: () => ipcRenderer.invoke("gateway:get-bootstrap"),
+  getTtsSettings: () => ipcRenderer.invoke("tts:get-settings"),
+  setTtsSettings: (input) => ipcRenderer.invoke("tts:set-settings", input),
+  speakTest: () => ipcRenderer.invoke("tts:speak-test"),
   setLive2DTransform: (input) => ipcRenderer.invoke("live2d:set-transform", input),
   resetLive2DTransform: () => ipcRenderer.invoke("live2d:reset-transform"),
   setBubbleConfig: (input) => ipcRenderer.invoke("settings:set-bubble-config", input),
@@ -48,6 +51,7 @@ const api: ClawdollApi = {
   onUiChatStatus: (listener: (event: UiChatStatusEvent) => void) => subscribe("ui:chat-status", listener),
   onSettings: (listener: (settings: AppSettingsSnapshot) => void) => subscribe("settings:update", listener),
   onLive2DTransform: (listener: (state: Live2DTransform) => void) => subscribe("live2d:transform", listener),
+  onTtsState: (listener) => subscribe("tts:state", listener),
   importLive2DModel: () => ipcRenderer.invoke("live2d:import-model")
 };
 

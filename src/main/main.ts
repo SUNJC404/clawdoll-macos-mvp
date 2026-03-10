@@ -1,10 +1,17 @@
 import path from "node:path";
 import { app, BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { loadEnvFile, resolveLive2DModel3Path } from "./env";
-import { DEFAULT_BUBBLE_WINDOW_CONFIG, loadSettings, saveSettings, type ClawdollSettings } from "./settings";
+import {
+  DEFAULT_BUBBLE_WINDOW_CONFIG,
+  DEFAULT_TTS_SETTINGS,
+  loadSettings,
+  saveSettings,
+  type ClawdollSettings
+} from "./settings";
 import { SecretStore } from "./keychain";
 import { GatewayClient } from "./gatewayClient";
 import { logMain, logMainError } from "./logging";
+import { TtsService } from "./tts";
 import type {
   AppSettingsSnapshot,
   BubbleWindowConfig,
@@ -12,6 +19,7 @@ import type {
   HoverSource,
   Live2DRendererConfig,
   SetHoverStateInput,
+  TtsSettings,
   UiChatStatusEvent,
   WindowStateSnapshot
 } from "../shared/contracts";
@@ -30,7 +38,8 @@ let live2dTransform = { scale: 1, offsetX: 0, offsetY: 0 };
 let live2dModel3JsonPath: string | null = null;
 let userDataPathRef = "";
 let currentSettings: ClawdollSettings = {
-  bubble: { ...DEFAULT_BUBBLE_WINDOW_CONFIG }
+  bubble: { ...DEFAULT_BUBBLE_WINDOW_CONFIG },
+  tts: { ...DEFAULT_TTS_SETTINGS }
 };
 let bubblePinnedByChat = false;
 const runSessionKeys = new Map<string, string>();
@@ -43,7 +52,11 @@ const windowState: WindowStateSnapshot = {
   alwaysOnTop: true
 };
 const BUBBLE_WINDOW_HEIGHT = 92;
+const DEBUG_BUBBLE_WINDOW_BOUNDS = process.env.CLAWDOLL_DEBUG_BUBBLE === "1";
 let bubbleWindowHeight = BUBBLE_WINDOW_HEIGHT;
+let bubbleMovePersistTimer: NodeJS.Timeout | null = null;
+let bubbleShowSyncTimer: NodeJS.Timeout | null = null;
+let lastBubbleWindowBounds: Electron.Rectangle | null = null;
 
 function isWindowAlive(candidate: BrowserWindow | null): candidate is BrowserWindow {
   return candidate !== null && !candidate.isDestroyed();
@@ -79,6 +92,7 @@ function settingsSnapshot(): AppSettingsSnapshot {
   return {
     live2dModel3JsonPath: currentSettings.live2dModel3JsonPath,
     bubble: { ...currentSettings.bubble },
+    tts: { ...currentSettings.tts },
     noModelMode: isNoModelMode()
   };
 }
@@ -151,6 +165,45 @@ let bubbleWindowWidth = 520;
 function applyBubbleWindowBounds(): void {
   if (!isWindowAlive(bubbleWindow)) return;
   bubbleWindow.setSize(bubbleWindowWidth, bubbleWindowHeight, false);
+}
+
+function scheduleBubbleWindowPositionPersist(): void {
+  if (bubbleMovePersistTimer) {
+    clearTimeout(bubbleMovePersistTimer);
+  }
+  bubbleMovePersistTimer = setTimeout(() => {
+    bubbleMovePersistTimer = null;
+    persistSettings();
+  }, 250);
+}
+
+function captureBubbleWindowBounds(reason: string, persistPosition: boolean): void {
+  if (!isWindowAlive(bubbleWindow)) return;
+
+  const bounds = bubbleWindow.getBounds();
+  lastBubbleWindowBounds = { ...bounds };
+  currentSettings = {
+    ...currentSettings,
+    bubbleWindow: { x: bounds.x, y: bounds.y }
+  };
+
+  if (persistPosition) {
+    scheduleBubbleWindowPositionPersist();
+  }
+
+  if (DEBUG_BUBBLE_WINDOW_BOUNDS) {
+    logMain("bubble", "captured bounds", { reason, ...bounds });
+  }
+}
+
+function syncBubbleWindowBoundsAfterShow(): void {
+  if (bubbleShowSyncTimer) {
+    clearTimeout(bubbleShowSyncTimer);
+  }
+  bubbleShowSyncTimer = setTimeout(() => {
+    bubbleShowSyncTimer = null;
+    captureBubbleWindowBounds("show", true);
+  }, 80);
 }
 
 function shouldKeepBubbleVisible(): boolean {
@@ -252,33 +305,28 @@ function ensureBubbleWindow(): BrowserWindow {
   bubbleWindow.once("ready-to-show", () => {
     applySavedBubblePosition();
   });
-  // Persist bubble position, but DO NOT broadcast settings on every move (it causes resize feedback loops).
-  let bubbleMovePersistTimer: NodeJS.Timeout | null = null;
   bubbleWindow.on("move", () => {
-    if (!isWindowAlive(bubbleWindow)) return;
-    const bounds = bubbleWindow.getBounds();
-    currentSettings = {
-      ...currentSettings,
-      bubbleWindow: { x: bounds.x, y: bounds.y }
-    };
-    if (bubbleMovePersistTimer) clearTimeout(bubbleMovePersistTimer);
-    bubbleMovePersistTimer = setTimeout(() => {
-      bubbleMovePersistTimer = null;
-      persistSettings();
-    }, 250);
+    captureBubbleWindowBounds("move", true);
   });
 
   bubbleWindow.on("show", () => {
-    if (!isWindowAlive(bubbleWindow)) return;
-    const bounds = bubbleWindow.getBounds();
-    currentSettings = {
-      ...currentSettings,
-      bubbleWindow: { x: bounds.x, y: bounds.y }
-    };
-    persistSettings();
+    syncBubbleWindowBoundsAfterShow();
+  });
+
+  bubbleWindow.on("resize", () => {
+    captureBubbleWindowBounds("resize", false);
   });
 
   bubbleWindow.on("closed", () => {
+    if (bubbleMovePersistTimer) {
+      clearTimeout(bubbleMovePersistTimer);
+      bubbleMovePersistTimer = null;
+    }
+    if (bubbleShowSyncTimer) {
+      clearTimeout(bubbleShowSyncTimer);
+      bubbleShowSyncTimer = null;
+    }
+    lastBubbleWindowBounds = null;
     bubbleWindow = null;
     hoverState.bubble = false;
   });
@@ -289,7 +337,7 @@ function ensureBubbleWindow(): BrowserWindow {
 
 function applySavedBubblePosition(): void {
   if (!isWindowAlive(bubbleWindow)) return;
-  const pos = currentSettings.bubbleWindow;
+  const pos = currentSettings.bubbleWindow ?? lastBubbleWindowBounds;
   if (!pos) return;
   bubbleWindow.setPosition(pos.x, pos.y, false);
 }
@@ -297,8 +345,8 @@ function applySavedBubblePosition(): void {
 function showBubbleWindow(): void {
   clearBubbleHideTimer();
   const window = ensureBubbleWindow();
-  applySavedBubblePosition();
   if (!window.isVisible()) {
+    applySavedBubblePosition();
     window.showInactive();
   }
 }
@@ -351,6 +399,34 @@ function setBubbleConfig(input: Partial<BubbleWindowConfig>): BubbleWindowConfig
   return { ...currentSettings.bubble };
 }
 
+function setTtsSettings(input: Partial<TtsSettings>, tts: TtsService): TtsSettings {
+  currentSettings = {
+    ...currentSettings,
+    tts: {
+      enabled: typeof input.enabled === "boolean" ? input.enabled : currentSettings.tts.enabled,
+      voice: typeof input.voice === "string" && input.voice.trim() ? input.voice.trim() : currentSettings.tts.voice,
+      rate:
+        typeof input.rate === "number"
+          ? clamp(Math.round(input.rate), 120, 360)
+          : currentSettings.tts.rate
+    }
+  };
+  persistSettings();
+  broadcastSettings();
+  if (!currentSettings.tts.enabled) {
+    tts.stop();
+  }
+  return { ...currentSettings.tts };
+}
+
+function clampTtsText(text: string, maxLength = 500): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return normalized.slice(0, Math.max(0, maxLength)).trimEnd();
+}
+
 function deriveUiChatStatus(payload: unknown, fallbackSessionKey: string): UiChatStatusEvent | null {
   const event = payload as GatewayChatEvent;
   if (!event?.runId) return null;
@@ -381,7 +457,7 @@ function broadcastUiChatStatus(event: UiChatStatusEvent): void {
     hasSummary: Boolean(event.summary),
     textLength: event.text?.length ?? 0
   });
-  broadcast("ui:chat-status", event, [bubbleWindow, drawerWindow].filter(isWindowAlive));
+  broadcast("ui:chat-status", event, [dollWindow, bubbleWindow, drawerWindow].filter(isWindowAlive));
 
   if (event.state === "ack" || event.state === "delta") {
     clearBubbleChatTimer();
@@ -600,6 +676,11 @@ async function main(): Promise<void> {
   }
   persistSettings();
   const secrets = new SecretStore(path.join(userDataPathRef, "secrets.json"));
+  const tts = new TtsService({
+    onState: (state) => {
+      broadcast("tts:state", state, [dollWindow, drawerWindow].filter(isWindowAlive));
+    }
+  });
   const gateway = new GatewayClient({
     userDataPath: userDataPathRef,
     secrets,
@@ -614,6 +695,12 @@ async function main(): Promise<void> {
             runSessionKeys.set(uiEvent.runId, uiEvent.sessionKey);
           }
           broadcastUiChatStatus(uiEvent);
+          if (uiEvent.state === "final" && currentSettings.tts.enabled) {
+            const spokenText = clampTtsText(uiEvent.text || "");
+            if (spokenText) {
+              tts.speakWithSettings(spokenText, currentSettings.tts);
+            }
+          }
         }
       }
     },
@@ -629,6 +716,11 @@ async function main(): Promise<void> {
     live2dTransform,
     settings: settingsSnapshot()
   }));
+  ipcMain.handle("tts:get-settings", () => ({ ...currentSettings.tts }));
+  ipcMain.handle("tts:set-settings", (_event, input: Partial<TtsSettings>) => setTtsSettings(input, tts));
+  ipcMain.handle("tts:speak-test", () => {
+    return tts.speakWithSettings("ClawDoll voice test.", currentSettings.tts);
+  });
 
   ipcMain.handle("live2d:import-model", async () => {
     const { dialog } = await import("electron");
@@ -849,6 +941,7 @@ async function main(): Promise<void> {
     }
   });
   app.on("before-quit", () => {
+    tts.stop();
     void live2dServer?.close();
   });
 }

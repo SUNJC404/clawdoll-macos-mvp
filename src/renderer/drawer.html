@@ -69,6 +69,26 @@
         </div>
       </section>
 
+      <section class="live2d-tune">
+        <div class="live2d-tune-title">TTS</div>
+        <label class="toggle-row" for="tts-enabled">
+          <span>Enabled</span>
+          <input id="tts-enabled" type="checkbox" checked />
+        </label>
+        <label class="field-stack" for="tts-voice">
+          <span>Voice</span>
+          <input id="tts-voice" type="text" value="Samantha" placeholder="Samantha" />
+        </label>
+        <div class="live2d-tune-row">
+          <label>Rate</label>
+          <input id="tts-rate" type="range" min="120" max="360" step="1" value="180" />
+          <code id="tts-rate-val">180</code>
+        </div>
+        <div class="live2d-tune-actions">
+          <button id="tts-test" class="ghost-button" type="button">Speak test</button>
+        </div>
+      </section>
+
       <section class="run-status">
         <div><span class="run-status-label">Last runId:</span> <code id="last-runid">none</code></div>
         <div><span class="run-status-label">Last state:</span> <code id="last-runstate">idle</code></div>

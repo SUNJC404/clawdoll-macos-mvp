@@ -31,6 +31,11 @@ const elements = {
   live2dYVal: mustElement<HTMLElement>("live2d-y-val"),
   live2dImport: mustElement<HTMLButtonElement>("live2d-import"),
   live2dReset: mustElement<HTMLButtonElement>("live2d-reset"),
+  ttsEnabled: mustElement<HTMLInputElement>("tts-enabled"),
+  ttsVoice: mustElement<HTMLInputElement>("tts-voice"),
+  ttsRate: mustElement<HTMLInputElement>("tts-rate"),
+  ttsRateVal: mustElement<HTMLElement>("tts-rate-val"),
+  ttsTest: mustElement<HTMLButtonElement>("tts-test"),
   statusLine: mustElement<HTMLElement>("status-line"),
   sessionLine: mustElement<HTMLElement>("session-line"),
   messages: mustElement<HTMLElement>("messages"),
@@ -131,6 +136,23 @@ function updateRunStatus(runId: string | null | undefined, runState: string): vo
 function updateSettings(next: AppSettingsSnapshot): void {
   state.settings = next;
   syncBubbleUI(next);
+  syncTtsUI(next);
+}
+
+function syncTtsUI(settings: AppSettingsSnapshot): void {
+  elements.ttsEnabled.checked = settings.tts.enabled;
+  elements.ttsVoice.value = settings.tts.voice;
+  elements.ttsRate.value = String(settings.tts.rate);
+  elements.ttsRateVal.textContent = String(settings.tts.rate);
+}
+
+async function setTtsSettings(partial: Partial<AppSettingsSnapshot["tts"]>): Promise<void> {
+  const next = await window.clawdoll.setTtsSettings(partial);
+  if (!state.settings) return;
+  updateSettings({
+    ...state.settings,
+    tts: next
+  });
 }
 
 async function loadHistory(): Promise<void> {
@@ -308,8 +330,28 @@ function bindEvents(): void {
     });
   });
 
+  elements.ttsEnabled.addEventListener("change", () => {
+    void setTtsSettings({ enabled: elements.ttsEnabled.checked });
+  });
+  elements.ttsVoice.addEventListener("change", () => {
+    const voice = elements.ttsVoice.value.trim();
+    void setTtsSettings({ voice: voice || "Samantha" });
+  });
+  elements.ttsRate.addEventListener("input", () => {
+    elements.ttsRateVal.textContent = elements.ttsRate.value;
+    void setTtsSettings({ rate: Number(elements.ttsRate.value) });
+  });
+  elements.ttsTest.addEventListener("click", async () => {
+    try {
+      await window.clawdoll.speakTest();
+    } catch (error) {
+      appendSystemMessage(error instanceof Error ? error.message : "Speak test failed.", true);
+    }
+  });
+
   // init UI once
   syncLive2DUI();
+  elements.ttsRateVal.textContent = elements.ttsRate.value;
   // init window values (best-effort defaults)
   elements.winWVal.textContent = elements.winW.value;
   elements.winHVal.textContent = elements.winH.value;

@@ -124,8 +124,8 @@ async function bootstrap(): Promise<void> {
   state.sessionKey = bootstrapPayload.gateway.sessionKey;
   state.settings = bootstrapPayload.settings;
   applySettings(bootstrapPayload.settings);
+  requestResize();
   setTimeout(() => input.focus(), 50);
 }
 
 void bootstrap();
-
