@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0"
+    />
+    <title>ClawDoll Controls</title>
+    <link rel="stylesheet" href="./drawer.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <div class="title-block">
+          <p class="eyebrow">Control Drawer</p>
+          <h1>ClawDoll</h1>
+          <p id="status-line">Disconnected</p>
+          <p id="session-line" class="session-line"></p>
+        </div>
+        <div class="controls">
+          <button id="refresh-button" class="ghost-button" type="button">Refresh</button>
+          <button id="self-test-button" class="ghost-button" type="button">Self-test</button>
+          <button id="click-through-toggle" class="ghost-button" type="button">Click-through: off</button>
+          <button id="always-on-top-toggle" class="ghost-button" type="button">Always on top: on</button>
+          <button id="quit-button" class="danger-button" type="button">Quit</button>
+        </div>
+      </header>
+
+      <section class="window-tune">
+        <div class="live2d-tune-title">Window</div>
+        <div class="live2d-tune-row">
+          <label>Width</label>
+          <input id="win-w" type="range" min="60" max="960" step="1" value="420" />
+          <code id="win-w-val">420</code>
+        </div>
+        <div class="live2d-tune-row">
+          <label>Height</label>
+          <input id="win-h" type="range" min="60" max="960" step="1" value="540" />
+          <code id="win-h-val">540</code>
+        </div>
+      </section>
+
+      <section class="live2d-tune">
+        <div class="live2d-tune-title">Bubble</div>
+        <p class="hint">Bubble width is fixed (240). Drag the bubble to reposition.</p>
+      </section>
+
+      <section class="live2d-tune">
+        <div class="live2d-tune-title">Live2D tune</div>
+        <div class="live2d-tune-row">
+          <label>Scale</label>
+          <input id="live2d-scale" type="range" min="0.5" max="2" step="0.01" value="1" />
+          <code id="live2d-scale-val">1.00</code>
+        </div>
+        <div class="live2d-tune-row">
+          <label>Offset X</label>
+          <input id="live2d-x" type="range" min="-300" max="300" step="1" value="0" />
+          <code id="live2d-x-val">0</code>
+        </div>
+        <div class="live2d-tune-row">
+          <label>Offset Y</label>
+          <input id="live2d-y" type="range" min="-300" max="300" step="1" value="0" />
+          <code id="live2d-y-val">0</code>
+        </div>
+        <div class="live2d-tune-actions">
+          <button id="live2d-import" class="ghost-button" type="button">Import model…</button>
+          <button id="live2d-reset" class="ghost-button" type="button">Reset</button>
+        </div>
+      </section>
+
+      <section class="run-status">
+        <div><span class="run-status-label">Last runId:</span> <code id="last-runid">none</code></div>
+        <div><span class="run-status-label">Last state:</span> <code id="last-runstate">idle</code></div>
+      </section>
+
+      <section class="history-panel">
+        <div class="history-header">
+          <h2>History</h2>
+          <p>Messages stream here. Compose from the hover bubble.</p>
+        </div>
+        <div id="messages" class="messages" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <script src="../../dist/renderer/drawer.bundle.js"></script>
+  </body>
+</html>

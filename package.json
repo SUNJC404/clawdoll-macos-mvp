@@ -1,0 +1,24 @@
+{
+  "name": "clawdoll-macos-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "macOS Electron MVP for the OpenClaw Live2D desktop companion",
+  "main": "dist/main/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "build:main": "tsc -p tsconfig.json",
+    "build:renderer": "esbuild src/renderer/doll.ts src/renderer/bubble.ts src/renderer/drawer.ts --bundle --platform=browser --format=iife --target=es2020 --outdir=dist/renderer --entry-names=[name].bundle",
+    "build": "npm run build:main && npm run build:renderer",
+    "dev": "npm run build && electron ."
+  },
+  "dependencies": {
+    "pixi-live2d-display": "0.5.0-beta",
+    "pixi.js": "^7.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "electron": "^35.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}

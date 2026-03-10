@@ -1,0 +1,70 @@
+:root {
+  color-scheme: dark;
+  --line: rgba(255, 255, 255, 0.08);
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+.doll-root {
+  position: relative;
+}
+
+.doll-root {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.drag-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 22px;
+  -webkit-app-region: drag;
+}
+
+.canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  -webkit-app-region: no-drag;
+  border-radius: 24px;
+  outline: 1px solid rgba(255, 255, 255, 0.04);
+  transition: outline-color 120ms ease;
+}
+
+.canvas-wrap:hover {
+  outline-color: rgba(255, 255, 255, 0.10);
+}
+
+.canvas-wrap.no-model {
+  outline: 1px dashed rgba(200, 205, 213, 0.28);
+  background: radial-gradient(circle at center, rgba(245, 247, 250, 0.08), rgba(245, 247, 250, 0.02) 62%, transparent 100%);
+}
+
+.doll-placeholder {
+  position: absolute;
+  inset: 14px;
+  border-radius: 24px;
+  border: 1px dashed rgba(200, 205, 213, 0.22);
+  background: linear-gradient(180deg, rgba(247, 248, 250, 0.06), rgba(247, 248, 250, 0.02));
+}
+
+#doll-placeholder-canvas,
+#doll-live2d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}

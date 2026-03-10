@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ClawDoll</title>
+    <link rel="stylesheet" href="./doll.css" />
+  </head>
+  <body>
+    <main class="doll-root" id="root">
+      <div class="drag-handle" aria-hidden="true"></div>
+      <div class="canvas-wrap" id="hit-area" aria-label="ClawDoll hit area">
+        <div id="doll-placeholder" class="doll-placeholder" hidden aria-hidden="true"></div>
+        <canvas id="doll-live2d-canvas" width="300" height="300" hidden></canvas>
+      </div>
+    </main>
+
+    <script src="../../dist/renderer/doll.bundle.js"></script>
+  </body>
+</html>

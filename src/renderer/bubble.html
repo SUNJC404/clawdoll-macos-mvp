@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ClawDoll Bubble</title>
+    <link rel="stylesheet" href="./bubble.css" />
+  </head>
+  <body>
+    <main class="bubble-shell" id="bubble-shell">
+      <div class="bubble-stack" id="bubble-stack">
+        <div id="bubble-status" class="bubble-status is-hidden" aria-live="polite">
+          <span id="bubble-status-label" class="bubble-status-label">Preparing reply</span>
+          <span id="bubble-status-dots" class="bubble-status-dots" aria-hidden="true">
+            <span></span>
+            <span></span>
+            <span></span>
+          </span>
+        </div>
+        <form id="bubble-form" class="bubble-form">
+          <input id="bubble-input" class="bubble-input" placeholder="Message…" />
+          <span class="bubble-actions">
+          <button id="bubble-send" class="icon-button send" type="submit" aria-label="Send">
+            <svg class="send-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h12" />
+              <path d="M13 6l6 6-6 6" />
+            </svg>
+          </button>
+          <button id="bubble-menu" class="icon-button menu" type="button" aria-label="More">
+            <span class="icon" aria-hidden="true">☰</span>
+          </button>
+          </span>
+        </form>
+        <div class="bubble-bottom-controls" aria-hidden="true">
+          <div class="bubble-dragbar"></div>
+        </div>
+      </div>
+    </main>
+
+    <script src="../../dist/renderer/bubble.bundle.js"></script>
+  </body>
+</html>
