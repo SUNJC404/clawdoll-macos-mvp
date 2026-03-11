@@ -171,23 +171,25 @@ shell.addEventListener("mouseleave", () => {
 
 // Drag-and-drop files onto the Bubble to stage for sending.
 // (This avoids issues with the click-through Live2D window.)
+const dropOverlay = document.getElementById("drop-overlay") as HTMLElement;
+
 shell.addEventListener("dragenter", (ev) => {
   ev.preventDefault();
-  shell.classList.add("is-drop-target");
+  dropOverlay.classList.remove("is-hidden");
 });
 
 shell.addEventListener("dragover", (ev) => {
   ev.preventDefault();
-  shell.classList.add("is-drop-target");
+  dropOverlay.classList.remove("is-hidden");
 });
 
 shell.addEventListener("dragleave", () => {
-  shell.classList.remove("is-drop-target");
+  dropOverlay.classList.add("is-hidden");
 });
 
 shell.addEventListener("drop", async (ev) => {
   ev.preventDefault();
-  shell.classList.remove("is-drop-target");
+  dropOverlay.classList.add("is-hidden");
 
   const dt = ev.dataTransfer;
   const file = dt?.files?.[0];
@@ -227,5 +229,9 @@ async function bootstrap(): Promise<void> {
   requestResize();
   setTimeout(() => input.focus(), 50);
 }
+
+// Prevent the page from navigating when dropping images/files.
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => e.preventDefault());
 
 void bootstrap();
