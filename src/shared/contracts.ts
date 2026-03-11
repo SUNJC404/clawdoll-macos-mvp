@@ -19,6 +19,11 @@ export interface TtsSettings {
   enabled: boolean;
   voice: string;
   rate: number;
+  // Optional GPT-SoVITS weight overrides.
+  // If set, ClawDoll will call GPT-SoVITS api_v2 endpoints to switch weights.
+  gptWeightsPath?: string;
+  sovitsWeightsPath?: string;
+  modelVersion?: "v2" | "v2Pro" | "v2ProPlus" | "v4";
 }
 
 export interface AppSettingsSnapshot {
@@ -26,6 +31,7 @@ export interface AppSettingsSnapshot {
   bubble: BubbleWindowConfig;
   tts: TtsSettings;
   noModelMode: boolean;
+  sessionKey?: string;
 }
 
 export interface Live2DRendererConfig {
@@ -105,6 +111,13 @@ export interface UiChatStatusEvent {
   text?: string;
 }
 
+export interface FileDraft {
+  stagedPath: string;
+  name: string;
+  sizeBytes: number;
+  iconDataUrl?: string;
+}
+
 export interface SendChatInput {
   sessionKey?: string;
   message: string;
@@ -128,6 +141,9 @@ export interface ClawdollApi {
   getTtsSettings(): Promise<TtsSettings>;
   setTtsSettings(input: Partial<TtsSettings>): Promise<TtsSettings>;
   speakTest(): Promise<string | null>;
+  stopTts(): Promise<void>;
+  openGptSovitsWebui(): Promise<void>;
+  listGptSovitsWeights(version?: string): Promise<{ gpt: string[]; sovits: string[] }>; 
   setLive2DTransform(input: Partial<Live2DTransform>): Promise<Live2DTransform>;
   resetLive2DTransform(): Promise<Live2DTransform>;
   setBubbleConfig(input: Partial<BubbleWindowConfig>): Promise<BubbleWindowConfig>;
@@ -145,6 +161,7 @@ export interface ClawdollApi {
   sendChat(input: SendChatInput): Promise<GatewaySendAck>;
   abortChat(input?: AbortChatInput): Promise<unknown>;
   listSessions(activeMinutes?: number): Promise<unknown>;
+  setSessionKey(input: { sessionKey: string }): Promise<void>;
   openDrawer(): Promise<void>;
   toggleDrawer(open: boolean): Promise<void>;
   setHoverState(input: SetHoverStateInput): Promise<void>;
@@ -159,4 +176,12 @@ export interface ClawdollApi {
   onLive2DTransform(listener: (state: Live2DTransform) => void): () => void;
   onTtsState(listener: (state: TtsStateEvent) => void): () => void;
   importLive2DModel(): Promise<{ ok: boolean; path?: string; error?: string }>;
+
+  // File drag & drop -> stage -> caption -> send
+  openBubble(): Promise<void>;
+  stageFile(input: { filePath: string }): Promise<FileDraft>;
+  sendStagedFile(input: { stagedPath: string; caption?: string }): Promise<GatewaySendAck>;
+  onFileDraft(listener: (draft: FileDraft) => void): () => void;
+  onDollResizeHint(listener: () => void): () => void;
 }
+

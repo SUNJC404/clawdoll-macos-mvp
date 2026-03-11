@@ -13,6 +13,17 @@ const hitArea = document.getElementById("hit-area") as HTMLElement | null;
 const live2dCanvas = document.getElementById("doll-live2d-canvas") as HTMLCanvasElement | null;
 const placeholder = document.getElementById("doll-placeholder") as HTMLElement | null;
 
+let boundsHintTimer: number | null = null;
+function showBoundsHint(): void {
+  if (!hitArea) return;
+  hitArea.classList.add("show-bounds");
+  if (boundsHintTimer) window.clearTimeout(boundsHintTimer);
+  boundsHintTimer = window.setTimeout(() => {
+    hitArea.classList.remove("show-bounds");
+    boundsHintTimer = null;
+  }, 900);
+}
+
 // No placeholder renderer: if there's no model configured, the overlay remains empty/transparent.
 function drawPlaceholder(_canvas: HTMLCanvasElement): () => void {
   return () => {};
@@ -128,13 +139,12 @@ async function ensureCubismCore(scriptUrl: string): Promise<void> {
   }
 }
 
-function fitModel(app: PIXI.Application, model: any, transform: Live2DTransform): void {
+function fitModel(app: PIXI.Application, model: any, transform: Live2DTransform, baseScale: number): void {
   const bounds = model.getLocalBounds();
   if (!bounds.width || !bounds.height) return;
 
-  const maxWidth = app.renderer.width * 0.8;
-  const maxHeight = app.renderer.height * 0.88;
-  const baseScale = Math.min(maxWidth / bounds.width, maxHeight / bounds.height);
+  // IMPORTANT: window resize should NOT auto-scale the model.
+  // We compute baseScale once at startup and then keep it stable; resizing the window crops instead.
   const scale = baseScale * (transform.scale || 1);
 
   model.anchor.set(0.5, 0.5);
@@ -306,17 +316,24 @@ async function mountLive2D(canvas: HTMLCanvasElement, live2d: Live2DRendererConf
 
     let currentTransform = { ...transform };
 
-    const resizeModel = () => {
-      fitModel(app, model, currentTransform);
+    // Compute base scale once from the initial window size.
+    const bounds = model.getLocalBounds();
+    const maxWidth = app.renderer.width * 0.8;
+    const maxHeight = app.renderer.height * 0.88;
+    const baseScale = bounds.width && bounds.height ? Math.min(maxWidth / bounds.width, maxHeight / bounds.height) : 1;
+
+    const repositionOnly = () => {
+      // Keep scale stable; only recenter based on new viewport.
+      fitModel(app, model, currentTransform, baseScale);
     };
 
-    resizeModel();
-    app.renderer.on("resize", resizeModel);
+    repositionOnly();
+    app.renderer.on("resize", repositionOnly);
 
     // Live updates from the control drawer.
     window.clawdoll.onLive2DTransform?.((next) => {
       currentTransform = { ...next };
-      resizeModel();
+      repositionOnly();
     });
 
     return { model };
@@ -332,6 +349,9 @@ async function bootstrapDollRenderer(): Promise<void> {
   try {
     const bootstrap = await window.clawdoll.getBootstrap();
     applySettings(bootstrap.settings);
+
+    // Show a brief bounds hint when the window is resized from the Controls panel.
+    window.clawdoll.onDollResizeHint?.(() => showBoundsHint());
     if (!bootstrap.live2d) {
       live2dCanvas.hidden = true;
       if (placeholder) placeholder.hidden = false;
@@ -354,12 +374,34 @@ async function bootstrapDollRenderer(): Promise<void> {
 
     live2dCanvas.addEventListener("mousemove", (ev) => {
       const { x, y } = toLocal(ev);
-      let hit = false;
+
+      // Fallback: treat any point inside the model bounds as a hit.
+      // This makes interaction (drag/dblclick) work across the whole character,
+      // even if the model's named hit-areas are sparse.
+      const w = Number(model.width || 0);
+      const h = Number(model.height || 0);
+      const withinBounds = w > 0 && h > 0 && x >= 0 && y >= 0 && x <= w && y <= h;
+
+      let hit = withinBounds;
       try {
-        hit = typeof model.hitTest === "function" ? model.hitTest(x, y) : true;
+        if (typeof model.hitTest === "function") {
+          const res = model.hitTest(x, y);
+          if (typeof res === "boolean") {
+            hit = res;
+          } else if (Array.isArray(res)) {
+            hit = res.length > 0 || withinBounds;
+          } else if (typeof res === "string") {
+            hit = Boolean(res) || withinBounds;
+          } else if (res) {
+            // Unknown truthy return type; treat as hit.
+            hit = true;
+          }
+        }
       } catch {
-        hit = true;
+        // Keep fallback.
+        hit = withinBounds;
       }
+
       void window.clawdoll.setDollHitTest({ hit });
     });
     live2dCanvas.addEventListener("mouseleave", () => {
@@ -452,6 +494,15 @@ if (hitArea) {
     lastDragEvent = ev;
     void window.clawdoll.beginDollDrag({ screenX: ev.screenX, screenY: ev.screenY });
   });
+
+  hitArea.addEventListener("dblclick", (ev) => {
+    // Double-click on the model to stop TTS immediately.
+    ev.preventDefault();
+    ev.stopPropagation();
+    void window.clawdoll.stopTts();
+  });
+
+  // File drag-drop is handled by the Bubble window now.
   window.addEventListener("mouseup", () => {
     if (!dragging) return;
     dragging = false;

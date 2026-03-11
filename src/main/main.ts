@@ -1,6 +1,9 @@
 import path from "node:path";
-import { app, BrowserWindow, ipcMain, Menu, screen } from "electron";
-import { loadEnvFile, resolveLive2DModel3Path } from "./env";
+import fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import { spawn, type ChildProcess } from "node:child_process";
+import { app, BrowserWindow, ipcMain, Menu, screen, shell, nativeImage } from "electron";
+import { loadEnvFile, resolveLive2DModel3Path, resolveSessionKey } from "./env";
 import {
   DEFAULT_BUBBLE_WINDOW_CONFIG,
   DEFAULT_TTS_SETTINGS,
@@ -37,6 +40,172 @@ let live2dRendererConfig: Live2DRendererConfig | null = null;
 let live2dTransform = { scale: 1, offsetX: 0, offsetY: 0 };
 let live2dModel3JsonPath: string | null = null;
 let userDataPathRef = "";
+
+// Optional: manage a local GPT-SoVITS api_v2.py process from ClawDoll.
+let gptSovitsProc: ChildProcess | null = null;
+let gptSovitsStopping = false;
+let gptSovitsWebuiProc: ChildProcess | null = null;
+let gptSovitsStarting: Promise<void> | null = null;
+
+function getGptSovitsBaseUrl(): string {
+  return (process.env.CLAWDOLL_GPTSOVITS_URL || "http://127.0.0.1:9880").replace(/\/$/, "");
+}
+
+function shouldManageGptSovits(): boolean {
+  // Default: managed (so enabling TTS starts the local API automatically)
+  return (process.env.CLAWDOLL_GPTSOVITS_MANAGED || "true").toLowerCase() !== "false";
+}
+
+function resolveGptSovitsPython(): string {
+  // Allow override; otherwise use the Miniforge env we installed.
+  return (
+    process.env.CLAWDOLL_GPTSOVITS_PYTHON ||
+    "/opt/homebrew/Caskroom/miniforge/base/envs/GPTSoVits/bin/python"
+  );
+}
+
+function resolveGptSovitsRoot(): string {
+  return (
+    process.env.CLAWDOLL_GPTSOVITS_ROOT ||
+    "/Users/sunjc/Openclaw_workspace/gpt-sovits-mac/GPT-SoVITS"
+  );
+}
+
+function startGptSovitsApi(): void {
+  if (!shouldManageGptSovits()) return;
+  if (gptSovitsProc && !gptSovitsProc.killed && gptSovitsProc.exitCode == null) return;
+
+  const root = resolveGptSovitsRoot();
+  const python = resolveGptSovitsPython();
+
+  const url = new URL(getGptSovitsBaseUrl());
+  const host = url.hostname || "127.0.0.1";
+  const port = url.port || "9880";
+
+  const args = [
+    "api_v2.py",
+    "-a",
+    host,
+    "-p",
+    String(port),
+    "-c",
+    "GPT_SoVITS/configs/tts_infer.yaml"
+  ];
+
+  logMain("tts", "starting GPT-SoVITS api_v2", { python, root, host, port });
+  gptSovitsProc = spawn(python, args, {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      // Keep it local-only unless user explicitly points to 0.0.0.0
+      // Also disable g2pw by default (we patched chinese2.py to read env).
+      is_g2pw: process.env.is_g2pw || "False"
+    }
+  });
+
+  gptSovitsProc.stdout?.on("data", (buf) => {
+    logMain("gptsovits", "stdout", { text: String(buf).trim().slice(0, 800) });
+  });
+  gptSovitsProc.stderr?.on("data", (buf) => {
+    logMainError("gptsovits", "stderr", { text: String(buf).trim().slice(0, 800) });
+  });
+  gptSovitsProc.once("exit", (code, signal) => {
+    logMain("gptsovits", "api_v2 exited", { code, signal });
+    gptSovitsProc = null;
+  });
+}
+
+function stopGptSovitsApi(): void {
+  if (!shouldManageGptSovits()) return;
+  const proc = gptSovitsProc;
+  if (!proc) return;
+  gptSovitsStopping = true;
+  try {
+    proc.kill("SIGTERM");
+  } catch {
+    // ignore
+  }
+  // Clear the flag once the process actually exits.
+  proc.once("exit", () => {
+    gptSovitsStopping = false;
+  });
+}
+
+async function waitForGptSovitsReady(timeoutMs = 15000): Promise<void> {
+  const base = getGptSovitsBaseUrl();
+  const deadline = Date.now() + timeoutMs;
+  let lastErr: unknown = null;
+
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(`${base}/docs`, { method: "GET" });
+      if (r.ok) return;
+    } catch (e) {
+      lastErr = e;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  throw new Error(`GPT-SoVITS API not ready at ${base} (timeout). Last error: ${String((lastErr as any)?.message || lastErr)}`);
+}
+
+async function restartGptSovitsApi(): Promise<void> {
+  if (!shouldManageGptSovits()) return;
+  const proc = gptSovitsProc;
+  if (proc && proc.exitCode == null && !proc.killed) {
+    stopGptSovitsApi();
+  }
+
+  // Wait for port to free and process to exit.
+  const waitExit = proc
+    ? new Promise<void>((resolve) => proc.once("exit", () => resolve()))
+    : Promise.resolve();
+  await Promise.race([waitExit, new Promise<void>((r) => setTimeout(r, 3000))]);
+
+  startGptSovitsApi();
+  await waitForGptSovitsReady();
+}
+
+function getGptSovitsWebuiUrl(): string {
+  return process.env.CLAWDOLL_GPTSOVITS_WEBUI_URL || "http://127.0.0.1:9874";
+}
+
+function startGptSovitsWebui(): void {
+  // WebUI is optional and separate from api_v2.
+  if (gptSovitsWebuiProc && !gptSovitsWebuiProc.killed && gptSovitsWebuiProc.exitCode == null) return;
+
+  const root = resolveGptSovitsRoot();
+  const python = resolveGptSovitsPython();
+
+  logMain("tts", "starting GPT-SoVITS webui", { python, root, url: getGptSovitsWebuiUrl() });
+
+  // Ensure WebUI binds to localhost and does not auto-open a browser window.
+  gptSovitsWebuiProc = spawn(python, ["webui.py"], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      GPTSOVITS_WEBUI_BIND: process.env.GPTSOVITS_WEBUI_BIND || "127.0.0.1",
+      GPTSOVITS_INBROWSER: process.env.GPTSOVITS_INBROWSER || "false",
+      is_share: process.env.is_share || "False",
+      // keep consistent with our lite install
+      is_g2pw: process.env.is_g2pw || "False"
+    }
+  });
+
+  gptSovitsWebuiProc.stdout?.on("data", (buf) => {
+    logMain("gptsovits", "webui stdout", { text: String(buf).trim().slice(0, 800) });
+  });
+  gptSovitsWebuiProc.stderr?.on("data", (buf) => {
+    logMainError("gptsovits", "webui stderr", { text: String(buf).trim().slice(0, 800) });
+  });
+  gptSovitsWebuiProc.once("exit", (code, signal) => {
+    logMain("gptsovits", "webui exited", { code, signal });
+    gptSovitsWebuiProc = null;
+  });
+}
+
 let currentSettings: ClawdollSettings = {
   bubble: { ...DEFAULT_BUBBLE_WINDOW_CONFIG },
   tts: { ...DEFAULT_TTS_SETTINGS }
@@ -55,8 +224,8 @@ const BUBBLE_WINDOW_HEIGHT = 92;
 const DEBUG_BUBBLE_WINDOW_BOUNDS = process.env.CLAWDOLL_DEBUG_BUBBLE === "1";
 let bubbleWindowHeight = BUBBLE_WINDOW_HEIGHT;
 let bubbleMovePersistTimer: NodeJS.Timeout | null = null;
-let bubbleShowSyncTimer: NodeJS.Timeout | null = null;
 let lastBubbleWindowBounds: Electron.Rectangle | null = null;
+let isRestoringBubblePosition = false;
 
 function isWindowAlive(candidate: BrowserWindow | null): candidate is BrowserWindow {
   return candidate !== null && !candidate.isDestroyed();
@@ -93,7 +262,8 @@ function settingsSnapshot(): AppSettingsSnapshot {
     live2dModel3JsonPath: currentSettings.live2dModel3JsonPath,
     bubble: { ...currentSettings.bubble },
     tts: { ...currentSettings.tts },
-    noModelMode: isNoModelMode()
+    noModelMode: isNoModelMode(),
+    sessionKey: currentSettings.sessionKey
   };
 }
 
@@ -196,15 +366,6 @@ function captureBubbleWindowBounds(reason: string, persistPosition: boolean): vo
   }
 }
 
-function syncBubbleWindowBoundsAfterShow(): void {
-  if (bubbleShowSyncTimer) {
-    clearTimeout(bubbleShowSyncTimer);
-  }
-  bubbleShowSyncTimer = setTimeout(() => {
-    bubbleShowSyncTimer = null;
-    captureBubbleWindowBounds("show", true);
-  }, 80);
-}
 
 function shouldKeepBubbleVisible(): boolean {
   return bubblePinned || bubblePinnedByChat || isNoModelMode();
@@ -226,8 +387,9 @@ function updateBubblePositionImmediate(): void {
 
   const dollBounds = dollWindow.getBounds();
   const bubbleBounds = bubbleWindow.getBounds();
-  // Use primary display bounds (full screen), not workArea, so edge clamping matches the visible screen.
-  const workArea = screen.getPrimaryDisplay().bounds;
+  // Clamp to the display that contains the doll (full-screen bounds, not workArea).
+  // This keeps bubble + doll positioning consistent across multiple monitors.
+  const workArea = screen.getDisplayMatching(dollBounds).bounds;
   const baseX = dollBounds.x + Math.round((dollBounds.width - bubbleBounds.width) / 2);
   // Allow slight off-screen positioning so the user can push the bubble further on edge monitors.
   const offscreenAllowance = 200;
@@ -252,24 +414,8 @@ function updateBubblePosition(): void {
 }
 
 function updateDrawerPosition(): void {
-  if (!isWindowAlive(dollWindow) || !isWindowAlive(drawerWindow)) return;
-
-  const dollBounds = dollWindow.getBounds();
-  const drawerBounds = drawerWindow.getBounds();
-  const workArea = screen.getDisplayMatching(dollBounds).workArea;
-  const rightSideX = dollBounds.x + dollBounds.width + 16;
-  const leftSideX = dollBounds.x - drawerBounds.width - 16;
-  const fitsOnRight = rightSideX + drawerBounds.width <= workArea.x + workArea.width - 12;
-  const x = fitsOnRight
-    ? rightSideX
-    : clamp(leftSideX, workArea.x + 12, workArea.x + workArea.width - drawerBounds.width - 12);
-  const y = clamp(
-    dollBounds.y,
-    workArea.y + 12,
-    workArea.y + workArea.height - drawerBounds.height - 12
-  );
-
-  drawerWindow.setPosition(x, y, false);
+  // Fully unbound: the Controls window should not be forced adjacent to the doll.
+  // Users can place it anywhere; we keep whatever position macOS/Electron already has.
 }
 
 function ensureBubbleWindow(): BrowserWindow {
@@ -306,11 +452,9 @@ function ensureBubbleWindow(): BrowserWindow {
     applySavedBubblePosition();
   });
   bubbleWindow.on("move", () => {
+    // Ignore move events caused by our own restore logic or macOS show-time adjustments.
+    if (isRestoringBubblePosition) return;
     captureBubbleWindowBounds("move", true);
-  });
-
-  bubbleWindow.on("show", () => {
-    syncBubbleWindowBoundsAfterShow();
   });
 
   bubbleWindow.on("resize", () => {
@@ -321,10 +465,6 @@ function ensureBubbleWindow(): BrowserWindow {
     if (bubbleMovePersistTimer) {
       clearTimeout(bubbleMovePersistTimer);
       bubbleMovePersistTimer = null;
-    }
-    if (bubbleShowSyncTimer) {
-      clearTimeout(bubbleShowSyncTimer);
-      bubbleShowSyncTimer = null;
     }
     lastBubbleWindowBounds = null;
     bubbleWindow = null;
@@ -339,7 +479,31 @@ function applySavedBubblePosition(): void {
   if (!isWindowAlive(bubbleWindow)) return;
   const pos = currentSettings.bubbleWindow ?? lastBubbleWindowBounds;
   if (!pos) return;
-  bubbleWindow.setPosition(pos.x, pos.y, false);
+
+  // Clamp the saved position to the doll's display bounds.
+  const bubbleBounds = bubbleWindow.getBounds();
+  const displayBounds = isWindowAlive(dollWindow)
+    ? screen.getDisplayMatching(dollWindow.getBounds()).bounds
+    : screen.getPrimaryDisplay().bounds;
+  const offscreenAllowance = 200;
+
+  const x = clamp(
+    pos.x,
+    displayBounds.x - offscreenAllowance,
+    displayBounds.x + displayBounds.width - bubbleBounds.width + offscreenAllowance
+  );
+  const y = clamp(
+    pos.y,
+    displayBounds.y - offscreenAllowance,
+    displayBounds.y + displayBounds.height - bubbleBounds.height + offscreenAllowance
+  );
+
+  // Lock out move-persist while we restore position.
+  isRestoringBubblePosition = true;
+  bubbleWindow.setPosition(x, y, false);
+  setTimeout(() => {
+    isRestoringBubblePosition = false;
+  }, 150);
 }
 
 function showBubbleWindow(): void {
@@ -348,6 +512,9 @@ function showBubbleWindow(): void {
   if (!window.isVisible()) {
     applySavedBubblePosition();
     window.showInactive();
+    // macOS may "helpfully" nudge frameless windows into workArea on show;
+    // immediately re-apply our saved position to override that behavior.
+    applySavedBubblePosition();
   }
 }
 
@@ -399,23 +566,94 @@ function setBubbleConfig(input: Partial<BubbleWindowConfig>): BubbleWindowConfig
   return { ...currentSettings.bubble };
 }
 
+async function applyGptSovitsWeightsIfNeeded(next: TtsSettings, prev: TtsSettings): Promise<void> {
+  const base = getGptSovitsBaseUrl();
+
+  // Ensure API is up if we're managing it.
+  if (next.enabled) {
+    startGptSovitsApi();
+  }
+
+  // If model version changed, restart the API (version is baked into tts_infer.yaml at startup).
+  if (next.modelVersion && next.modelVersion !== prev.modelVersion) {
+    logMain("tts", "model version changed; restarting GPT-SoVITS API", {
+      from: prev.modelVersion,
+      to: next.modelVersion
+    });
+    await restartGptSovitsApi();
+  } else if (next.enabled) {
+    // Ensure API is up before applying weights.
+    startGptSovitsApi();
+    await waitForGptSovitsReady();
+  }
+
+  // Switch GPT weights
+  if (next.gptWeightsPath && next.gptWeightsPath !== prev.gptWeightsPath) {
+    const url = `${base}/set_gpt_weights?weights_path=${encodeURIComponent(next.gptWeightsPath)}`;
+    logMain("tts", "applying GPT weights", { url, weights: next.gptWeightsPath });
+    const r = await fetch(url);
+    const body = await r.text().catch(() => "");
+    if (!r.ok) throw new Error(body || `HTTP ${r.status}`);
+  }
+
+  // Switch SoVITS weights
+  if (next.sovitsWeightsPath && next.sovitsWeightsPath !== prev.sovitsWeightsPath) {
+    const url = `${base}/set_sovits_weights?weights_path=${encodeURIComponent(next.sovitsWeightsPath)}`;
+    logMain("tts", "applying SoVITS weights", { url, weights: next.sovitsWeightsPath });
+    const r = await fetch(url);
+    const body = await r.text().catch(() => "");
+    if (!r.ok) throw new Error(body || `HTTP ${r.status}`);
+  }
+}
+
 function setTtsSettings(input: Partial<TtsSettings>, tts: TtsService): TtsSettings {
+  const prevEnabled = currentSettings.tts.enabled;
+  const prev = { ...currentSettings.tts };
+
   currentSettings = {
     ...currentSettings,
     tts: {
       enabled: typeof input.enabled === "boolean" ? input.enabled : currentSettings.tts.enabled,
-      voice: typeof input.voice === "string" && input.voice.trim() ? input.voice.trim() : currentSettings.tts.voice,
+      voice: typeof input.voice === "string" ? input.voice.trim() : currentSettings.tts.voice,
       rate:
         typeof input.rate === "number"
           ? clamp(Math.round(input.rate), 120, 360)
-          : currentSettings.tts.rate
+          : currentSettings.tts.rate,
+      gptWeightsPath:
+        typeof (input as any).gptWeightsPath === "string"
+          ? (input as any).gptWeightsPath.trim() || undefined
+          : currentSettings.tts.gptWeightsPath,
+      sovitsWeightsPath:
+        typeof (input as any).sovitsWeightsPath === "string"
+          ? (input as any).sovitsWeightsPath.trim() || undefined
+          : currentSettings.tts.sovitsWeightsPath,
+      modelVersion:
+        typeof (input as any).modelVersion === "string"
+          ? ((input as any).modelVersion.trim() as any) || currentSettings.tts.modelVersion
+          : currentSettings.tts.modelVersion
     }
   };
+
   persistSettings();
   broadcastSettings();
+
+  // When toggling TTS, also manage GPT-SoVITS API lifecycle (optional).
+  if (currentSettings.tts.enabled && !prevEnabled) {
+    startGptSovitsApi();
+  }
+
+  // Apply weights asynchronously (after API is started).
+  void applyGptSovitsWeightsIfNeeded(currentSettings.tts, prev).catch((err) => {
+    logMainError("tts", "Failed to apply GPT-SoVITS weights", {
+      message: err instanceof Error ? err.message : String(err)
+    });
+  });
+
   if (!currentSettings.tts.enabled) {
     tts.stop();
+    stopGptSovitsApi();
   }
+
   return { ...currentSettings.tts };
 }
 
@@ -425,6 +663,33 @@ function clampTtsText(text: string, maxLength = 500): string {
     return normalized;
   }
   return normalized.slice(0, Math.max(0, maxLength)).trimEnd();
+}
+
+// RunIds for internal ClawDoll requests (e.g., TTS summaries) so we can treat UI/TTS differently.
+const internalTtsSummaryRuns = new Set<string>();
+
+function buildTtsSummaryRequest(fullText: string): string {
+  return [
+    "[clawdoll:tts_summary]",
+    "lang=auto",
+    "max_sentences=2",
+    "max_zh_chars=40",
+    "max_en_chars=120",
+    "style=cute",
+    "",
+    "<full_text>",
+    fullText,
+    "</full_text>",
+    "[/clawdoll:tts_summary]"
+  ].join("\n");
+}
+
+async function requestTtsSummary(gateway: GatewayClient, sessionKey: string, fullText: string): Promise<string | null> {
+  const message = buildTtsSummaryRequest(fullText);
+  const ack = await gateway.sendChat({ sessionKey, message, deliver: false, timeoutMs: 120000 });
+  const runId = ack.runId || null;
+  if (runId) internalTtsSummaryRuns.add(runId);
+  return runId;
 }
 
 function deriveUiChatStatus(payload: unknown, fallbackSessionKey: string): UiChatStatusEvent | null {
@@ -438,13 +703,25 @@ function deriveUiChatStatus(payload: unknown, fallbackSessionKey: string): UiCha
     event.state === "error"
       ? event.errorMessage || extractMessageText(event.message) || "Gateway run failed."
       : extractMessageText(event.message);
-  const summary = text && ["final", "aborted", "error"].includes(event.state) ? deriveChatSummary(text) : undefined;
+  // If upstream emitted control tokens, suppress them.
+  const effectiveText = ["NO_REPLY", "HEARTBEAT_OK"].includes(text.trim()) ? "" : text;
+  const normalizedText = text.trim();
+  // Filter control tokens from upstream (these shouldn't be shown to users).
+  const visibleText = ["NO_REPLY", "HEARTBEAT_OK"].includes(normalizedText) ? "" : text;
+  const isInternalTts = internalTtsSummaryRuns.has(event.runId);
+  const finalLike = ["final", "aborted", "error"].includes(event.state);
+  const summary =
+    visibleText && finalLike
+      ? isInternalTts
+        ? visibleText.replace(/\s+/g, " ").trim()
+        : deriveChatSummary(visibleText)
+      : undefined;
 
   return {
     runId: event.runId,
     sessionKey,
     state: event.state,
-    text: text || undefined,
+    text: effectiveText || undefined,
     summary
   };
 }
@@ -459,14 +736,30 @@ function broadcastUiChatStatus(event: UiChatStatusEvent): void {
   });
   broadcast("ui:chat-status", event, [dollWindow, bubbleWindow, drawerWindow].filter(isWindowAlive));
 
+  // When TTS is enabled we prefer to show the bubble once audio actually starts,
+  // to avoid showing an empty/early bubble.
+  const ttsMode = currentSettings.tts.enabled;
+  const isInternalTts = internalTtsSummaryRuns.has(event.runId);
+
   if (event.state === "ack" || event.state === "delta") {
     clearBubbleChatTimer();
     bubblePinnedByChat = true;
-    showBubbleWindow();
+    if (!ttsMode) {
+      showBubbleWindow();
+    }
     return;
   }
 
-  showBubbleWindow();
+  // For internal TTS summary runs, we want the bubble visible at final even if
+  // there was no audio (Option B).
+  if (ttsMode && isInternalTts && event.state === "final") {
+    showBubbleWindow();
+  }
+
+  if (!ttsMode) {
+    showBubbleWindow();
+  }
+
   releaseBubbleAfter(event.state === "final" ? 5200 : 3600);
 }
 
@@ -496,11 +789,7 @@ function ensureDrawerWindow(): BrowserWindow {
     logMainError("main", "Failed to load drawer renderer", error);
   });
   drawerWindow.once("ready-to-show", () => {
-    updateDrawerPosition();
     drawerWindow?.show();
-  });
-  drawerWindow.on("show", () => {
-    updateDrawerPosition();
   });
   drawerWindow.on("closed", () => {
     drawerWindow = null;
@@ -511,7 +800,6 @@ function ensureDrawerWindow(): BrowserWindow {
 
 function openDrawerWindow(): void {
   const window = ensureDrawerWindow();
-  updateDrawerPosition();
   window.show();
   window.focus();
 }
@@ -588,7 +876,8 @@ function createDollWindow(gateway: GatewayClient): void {
     minHeight: 60,
     transparent: true,
     frame: false,
-    resizable: true,
+    // Disable native resize handles (the Controls panel manages size).
+    resizable: false,
     show: false,
     backgroundColor: "#00000000",
     hasShadow: false,
@@ -600,10 +889,17 @@ function createDollWindow(gateway: GatewayClient): void {
   });
 
   dollWindow.setFullScreenable(false);
+  // macOS: enforce no native resize affordance/corners.
+  dollWindow.setResizable(false);
+  dollWindow.setHasShadow(false);
+
   dollWindow.loadFile(path.join(app.getAppPath(), "src/renderer/doll.html")).catch((error) => {
     logMainError("main", "Failed to load doll renderer", error);
   });
   dollWindow.once("ready-to-show", () => {
+    // Re-assert after show (some macOS/Electron combos re-enable resize hit regions).
+    dollWindow?.setResizable(false);
+    dollWindow?.setHasShadow(false);
     dollWindow?.showInactive();
   });
   dollWindow.on("focus", () => {
@@ -676,30 +972,75 @@ async function main(): Promise<void> {
   }
   persistSettings();
   const secrets = new SecretStore(path.join(userDataPathRef, "secrets.json"));
+  // If TTS is enabled, ensure GPT-SoVITS api is up (optional managed mode)
+  // and apply any persisted weight overrides.
+  if (currentSettings.tts.enabled) {
+    startGptSovitsApi();
+    void applyGptSovitsWeightsIfNeeded(currentSettings.tts, { enabled: true, voice: "", rate: 180 }).catch((err) => {
+      logMainError("tts", "Failed to apply GPT-SoVITS weights on startup", {
+        message: err instanceof Error ? err.message : String(err)
+      });
+    });
+  }
+
   const tts = new TtsService({
     onState: (state) => {
       broadcast("tts:state", state, [dollWindow, drawerWindow].filter(isWindowAlive));
+    },
+    onAudioStart: () => {
+      // When TTS is enabled, show the bubble only once audio actually starts.
+      showBubbleWindow();
     }
   });
   const gateway = new GatewayClient({
     userDataPath: userDataPathRef,
     secrets,
+    resolveSessionKey: () => currentSettings.sessionKey || resolveSessionKey(),
     onEvent: (event) => {
       broadcast("gateway:event", event, [bubbleWindow, drawerWindow].filter(isWindowAlive));
       if (event.event === "chat") {
         const uiEvent = deriveUiChatStatus(event.payload, gateway.getState().sessionKey);
         if (uiEvent) {
+          // Scope TTS + summary behavior to the currently selected session only.
+          if (currentSettings.sessionKey && uiEvent.sessionKey !== currentSettings.sessionKey) {
+            return;
+          }
+
+          const isInternalTts = internalTtsSummaryRuns.has(uiEvent.runId);
+
           if (["final", "aborted", "error"].includes(uiEvent.state)) {
             runSessionKeys.delete(uiEvent.runId);
           } else {
             runSessionKeys.set(uiEvent.runId, uiEvent.sessionKey);
           }
-          broadcastUiChatStatus(uiEvent);
-          if (uiEvent.state === "final" && currentSettings.tts.enabled) {
-            const spokenText = clampTtsText(uiEvent.text || "");
+
+          // UI behavior:
+          // - For normal runs, we suppress the FINAL UI update when TTS is enabled,
+          //   because we want the bubble to show the short TTS summary instead.
+          // - For internal TTS summary runs, we do broadcast.
+          const suppressFinalUi =
+            currentSettings.tts.enabled && uiEvent.state === "final" && !isInternalTts;
+
+          if (!suppressFinalUi) {
+            broadcastUiChatStatus(uiEvent);
+          }
+
+          // TTS behavior:
+          // - Only speak internal TTS summary runs.
+          if (uiEvent.state === "final" && currentSettings.tts.enabled && isInternalTts) {
+            const spokenText = clampTtsText(uiEvent.text || "", 220);
             if (spokenText) {
               tts.speakWithSettings(spokenText, currentSettings.tts);
             }
+          }
+
+          // When a normal run finishes, request a short internal summary for bubble+TTS.
+          if (uiEvent.state === "final" && currentSettings.tts.enabled && !isInternalTts) {
+            void requestTtsSummary(gateway, uiEvent.sessionKey, uiEvent.text || "").catch((err) => {
+              logMainError("tts", "Failed to request TTS summary", {
+                message: err instanceof Error ? err.message : String(err)
+              });
+            });
           }
         }
       }
@@ -720,6 +1061,39 @@ async function main(): Promise<void> {
   ipcMain.handle("tts:set-settings", (_event, input: Partial<TtsSettings>) => setTtsSettings(input, tts));
   ipcMain.handle("tts:speak-test", () => {
     return tts.speakWithSettings("ClawDoll voice test.", currentSettings.tts);
+  });
+  ipcMain.handle("tts:stop", () => {
+    tts.stop();
+  });
+
+  ipcMain.handle("gptsovits:webui-open", async () => {
+    startGptSovitsWebui();
+    await shell.openExternal(getGptSovitsWebuiUrl());
+  });
+
+  ipcMain.handle("gptsovits:list-weights", async (_event, version?: string) => {
+    const root = resolveGptSovitsRoot();
+    const v = ["v2", "v2Pro", "v2ProPlus", "v4"].includes(String(version)) ? String(version) : "v2";
+    const gptDir = path.join(root, `GPT_weights_${v}`);
+    const sovitsDir = path.join(root, `SoVITS_weights_${v}`);
+
+    const listFiles = (dir: string, ext: string): string[] => {
+      try {
+        if (!fs.existsSync(dir)) return [];
+        return fs
+          .readdirSync(dir)
+          .filter((name: string) => name.toLowerCase().endsWith(ext))
+          .map((name: string) => path.join(dir, name))
+          .sort();
+      } catch {
+        return [];
+      }
+    };
+
+    return {
+      gpt: listFiles(gptDir, ".ckpt"),
+      sovits: listFiles(sovitsDir, ".pth")
+    };
   });
 
   ipcMain.handle("live2d:import-model", async () => {
@@ -773,8 +1147,8 @@ async function main(): Promise<void> {
   ipcMain.handle("live2d:set-transform", (_event, input: Partial<typeof live2dTransform>) => {
     live2dTransform = {
       scale: typeof input.scale === "number" ? input.scale : live2dTransform.scale,
-      offsetX: typeof input.offsetX === "number" ? input.offsetX : live2dTransform.offsetX,
-      offsetY: typeof input.offsetY === "number" ? input.offsetY : live2dTransform.offsetY
+      offsetX: typeof input.offsetX === "number" ? clamp(Math.round(input.offsetX), -800, 800) : live2dTransform.offsetX,
+      offsetY: typeof input.offsetY === "number" ? clamp(Math.round(input.offsetY), -800, 800) : live2dTransform.offsetY
     };
     currentSettings = { ...currentSettings, live2dTransform: { ...live2dTransform } };
     persistSettings();
@@ -798,11 +1172,18 @@ async function main(): Promise<void> {
     const width = Math.round(Math.min(Math.max(input.width, 60), 960));
     const height = Math.round(Math.min(Math.max(input.height, 60), 960));
     dollWindow.setSize(width, height, false);
+    // Ensure macOS doesn't show resize corners even after programmatic resize.
+    dollWindow.setResizable(false);
+    dollWindow.setHasShadow(false);
     currentSettings = { ...currentSettings, dollWindow: { width, height } };
     persistSettings();
     broadcastSettings();
     updateBubblePosition();
     updateDrawerPosition();
+
+    // Hint renderer to show bounds while resizing.
+    dollWindow.webContents.send("ui:doll-resize-hint");
+
     return { width, height };
   });
   ipcMain.handle("gateway:connect", () => gateway.connect());
@@ -828,8 +1209,20 @@ async function main(): Promise<void> {
   });
   ipcMain.handle("gateway:abort", (_event, input) => gateway.abortChat(input));
   ipcMain.handle("gateway:sessions-list", (_event, activeMinutes?: number) => gateway.listSessions(activeMinutes));
+  ipcMain.handle("gateway:set-session-key", async (_event, input: { sessionKey: string }) => {
+    const next = (input?.sessionKey || "").trim();
+    if (!next) return;
+    currentSettings = { ...currentSettings, sessionKey: next };
+    persistSettings();
+    broadcastSettings();
+    await gateway.disconnect();
+    await gateway.connect();
+  });
   ipcMain.handle("window:open-drawer", () => {
     openDrawerWindow();
+  });
+  ipcMain.handle("window:open-bubble", () => {
+    showBubbleWindow();
   });
   ipcMain.handle("window:toggle-drawer", (_event, open: boolean) => {
     if (open) {
@@ -849,6 +1242,66 @@ async function main(): Promise<void> {
     }
   });
 
+  // --- Drag-and-drop file staging (Scheme B: local staging + agent skill sends MEDIA) ---
+  const stagingRoot = "/Users/sunjc/Openclaw_workspace/clawdoll_staging";
+
+  ipcMain.handle("file:stage", async (_event, input: { filePath: string }) => {
+    const filePath = (input?.filePath || "").trim();
+    if (!filePath) throw new Error("Missing filePath");
+
+    const stat = await fs.promises.stat(filePath);
+    const name = path.basename(filePath);
+
+    const id = randomUUID();
+    const dir = path.join(stagingRoot, id);
+    await fs.promises.mkdir(dir, { recursive: true });
+
+    const stagedPath = path.join(dir, name);
+    await fs.promises.copyFile(filePath, stagedPath);
+
+    // Build a preview icon (macOS file icon) for the UI.
+    let iconDataUrl: string | undefined;
+    try {
+      // Prefer app.getFileIcon when available; fall back to nativeImage.
+      const icon = await app.getFileIcon(filePath, { size: "normal" });
+      iconDataUrl = icon.toDataURL();
+    } catch {
+      try {
+        iconDataUrl = nativeImage.createFromPath(filePath).toDataURL();
+      } catch {
+        // ignore
+      }
+    }
+
+    const draft = { stagedPath, name, sizeBytes: stat.size, iconDataUrl };
+
+    // Show bubble and push draft to UI.
+    showBubbleWindow();
+    if (isWindowAlive(bubbleWindow)) {
+      bubbleWindow.webContents.send("ui:file-draft", draft);
+    }
+
+    return draft;
+  });
+
+  ipcMain.handle("file:send", async (_event, input: { stagedPath: string; caption?: string }) => {
+    const stagedPath = (input?.stagedPath || "").trim();
+    if (!stagedPath) throw new Error("Missing stagedPath");
+    const caption = (input?.caption || "").trim();
+
+    const message = [
+      "[clawdoll:file]",
+      `path=${stagedPath}`,
+      `name=${path.basename(stagedPath)}`,
+      caption ? `caption=${caption}` : "",
+      "[/clawdoll:file]"
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    return gateway.sendChat({ message, deliver: true, timeoutMs: 180000 });
+  });
+
   ipcMain.handle("window:set-bubble-window-width", (_event, input: { width: number }) => {
     bubbleWindowWidth = clamp(Math.round(input.width), 120, 1200);
     applyBubbleWindowBounds();
@@ -858,11 +1311,27 @@ async function main(): Promise<void> {
     if (!isWindowAlive(bubbleWindow)) return;
 
     const bounds = bubbleWindow.getBounds();
-    // Keep WIDTH stable; only adjust HEIGHT. Do NOT reposition; macOS will otherwise look like it "jumps".
+    const oldHeight = bounds.height;
+
+    // Keep WIDTH stable; only adjust HEIGHT.
     bubbleWindowWidth = bounds.width;
     bubbleWindowHeight = clamp(Math.round(input.height), 44, 420);
 
-    bubbleWindow.setSize(bubbleWindowWidth, bubbleWindowHeight, false);
+    const heightDiff = bubbleWindowHeight - oldHeight;
+
+    // Bottom-anchored resize: keep the bottom edge fixed on screen by shifting Y upward
+    // when the height grows (and downward when it shrinks).
+    if (heightDiff !== 0) {
+      bubbleWindow.setBounds(
+        {
+          x: bounds.x,
+          y: bounds.y - heightDiff,
+          width: bubbleWindowWidth,
+          height: bubbleWindowHeight
+        },
+        false
+      );
+    }
   });
   ipcMain.handle("overlay:set-hover-state", (_event, input: SetHoverStateInput) => {
     updateHoverState(input);

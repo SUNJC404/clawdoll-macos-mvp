@@ -17,6 +17,7 @@ export interface ClawdollSettings {
     x?: number;
     y?: number;
   };
+  sessionKey?: string;
   live2dTransform?: {
     scale: number;
     offsetX: number;
@@ -65,10 +66,26 @@ function normalizeBubbleConfig(value: Partial<BubbleWindowConfig> | undefined): 
 }
 
 function normalizeTtsSettings(value: Partial<TtsSettings> | undefined): TtsSettings {
+  const envRef = (process.env.CLAWDOLL_GPTSOVITS_REF_AUDIO || "").trim();
+  const rawVoice = typeof value?.voice === "string" ? value.voice.trim() : "";
+
+  // Migration: older builds used macOS `say` voices like "Samantha".
+  // If we have a GPT-SoVITS reference audio configured, prefer it.
+  const looksLikeSystemVoice = rawVoice !== "" && !rawVoice.includes("/") && !rawVoice.endsWith(".wav");
+  const voice = envRef && (rawVoice === "" || looksLikeSystemVoice) ? envRef : rawVoice || DEFAULT_TTS_SETTINGS.voice;
+
+  const gptWeightsPath = typeof (value as any)?.gptWeightsPath === "string" ? (value as any).gptWeightsPath.trim() : "";
+  const sovitsWeightsPath = typeof (value as any)?.sovitsWeightsPath === "string" ? (value as any).sovitsWeightsPath.trim() : "";
+  const modelVersionRaw = typeof (value as any)?.modelVersion === "string" ? (value as any).modelVersion.trim() : "";
+  const modelVersion = ["v2", "v2Pro", "v2ProPlus", "v4"].includes(modelVersionRaw) ? modelVersionRaw : "v2";
+
   return {
     enabled: value?.enabled !== false,
-    voice: typeof value?.voice === "string" && value.voice.trim() ? value.voice.trim() : DEFAULT_TTS_SETTINGS.voice,
-    rate: clamp(Math.round(value?.rate ?? DEFAULT_TTS_SETTINGS.rate), 120, 360)
+    voice,
+    rate: clamp(Math.round(value?.rate ?? DEFAULT_TTS_SETTINGS.rate), 120, 360),
+    gptWeightsPath: gptWeightsPath || undefined,
+    sovitsWeightsPath: sovitsWeightsPath || undefined,
+    modelVersion: modelVersion as any
   };
 }
 
@@ -78,10 +95,13 @@ function normalizeSettings(value: Partial<ClawdollSettings> | undefined): Clawdo
   const bubbleWindow = value?.bubbleWindow as any;
   const dollPos = dollWindow as any;
 
+  const sessionKey = typeof (value as any)?.sessionKey === "string" ? (value as any).sessionKey.trim() : "";
+
   return {
     live2dModel3JsonPath: typeof value?.live2dModel3JsonPath === "string" ? value.live2dModel3JsonPath : undefined,
     bubble: normalizeBubbleConfig(value?.bubble),
     tts: normalizeTtsSettings(value?.tts),
+    sessionKey: sessionKey || undefined,
     bubbleWindow: {
       x: clamp(Math.round(bubbleWindow?.x ?? DEFAULT_BUBBLE_WINDOW_POSITION.x), -10000, 10000),
       y: clamp(

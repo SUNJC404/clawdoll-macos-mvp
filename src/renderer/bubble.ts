@@ -1,6 +1,6 @@
 export {};
 
-import type { AppSettingsSnapshot, UiChatStatusEvent } from "../shared/contracts";
+import type { AppSettingsSnapshot, FileDraft, UiChatStatusEvent } from "../shared/contracts";
 
 const form = document.getElementById("bubble-form") as HTMLFormElement;
 const input = document.getElementById("bubble-input") as HTMLInputElement;
@@ -9,20 +9,35 @@ const shell = document.getElementById("bubble-shell") as HTMLElement;
 const status = document.getElementById("bubble-status") as HTMLElement;
 const statusLabel = document.getElementById("bubble-status-label") as HTMLElement;
 
+const fileDraftEl = document.getElementById("file-draft") as HTMLElement;
+const fileDraftIcon = document.getElementById("file-draft-icon") as HTMLImageElement;
+const fileDraftName = document.getElementById("file-draft-name") as HTMLElement;
+const fileDraftSize = document.getElementById("file-draft-size") as HTMLElement;
+const fileDraftCaption = document.getElementById("file-draft-caption") as HTMLInputElement;
+const fileDraftCancel = document.getElementById("file-draft-cancel") as HTMLButtonElement;
+const fileDraftSend = document.getElementById("file-draft-send") as HTMLButtonElement;
+
 const state = {
   drawerOpen: false,
   sessionKey: "",
   activeRunId: "",
-  settings: null as AppSettingsSnapshot | null
+  settings: null as AppSettingsSnapshot | null,
+  fileDraft: null as FileDraft | null
 };
 
 function requestResize(): void {
-  requestAnimationFrame(() => {
-    const stack = document.getElementById("bubble-stack") as HTMLElement;
+  // Keep window size deterministic.
+  // Base: input bar + dragbar.
+  // Extra: reply/status bar and/or file-draft panel (they float above input).
+  const COMPACT_H = 64;
+  const WITH_ONE_PANEL_H = 132;
+  const WITH_TWO_PANELS_H = 196;
 
-    const rect = stack.getBoundingClientRect();
-    const height = Math.ceil(rect.height + 12);
-    // Width is ignored by main; pass a placeholder.
+  requestAnimationFrame(() => {
+    const hasReply = !status.classList.contains("is-hidden");
+    const hasFile = !fileDraftEl.classList.contains("is-hidden");
+    const panels = Number(hasReply) + Number(hasFile);
+    const height = panels >= 2 ? WITH_TWO_PANELS_H : panels === 1 ? WITH_ONE_PANEL_H : COMPACT_H;
     void window.clawdoll.setBubbleWindowSize({ width: 0, height });
   });
 }
@@ -52,6 +67,54 @@ function showStatus(label: string, mode: "typing" | "summary" | "error"): void {
 
 // Reply bubble should not auto-disappear; user dismisses by click.
 status.addEventListener("click", () => hideStatus());
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let n = bytes;
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${n.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function showFileDraft(draft: FileDraft): void {
+  state.fileDraft = draft;
+  fileDraftName.textContent = draft.name;
+  fileDraftSize.textContent = formatBytes(draft.sizeBytes);
+  if (draft.iconDataUrl) {
+    fileDraftIcon.src = draft.iconDataUrl;
+    fileDraftIcon.style.display = "block";
+  } else {
+    fileDraftIcon.removeAttribute("src");
+    fileDraftIcon.style.display = "none";
+  }
+  fileDraftCaption.value = "";
+  fileDraftEl.classList.remove("is-hidden");
+  requestResize();
+  setTimeout(() => fileDraftCaption.focus(), 30);
+}
+
+function hideFileDraft(): void {
+  state.fileDraft = null;
+  fileDraftEl.classList.add("is-hidden");
+  requestResize();
+  setTimeout(() => input.focus(), 30);
+}
+
+fileDraftCancel.addEventListener("click", () => hideFileDraft());
+fileDraftSend.addEventListener("click", async () => {
+  const draft = state.fileDraft;
+  if (!draft) return;
+  try {
+    await window.clawdoll.sendStagedFile({ stagedPath: draft.stagedPath, caption: fileDraftCaption.value.trim() });
+    hideFileDraft();
+  } catch {
+    // ignore
+  }
+});
 
 function handleUiChatStatus(event: UiChatStatusEvent): void {
   if (!event.runId) return;
@@ -106,12 +169,49 @@ shell.addEventListener("mouseleave", () => {
   void window.clawdoll.setHoverState({ source: "bubble", hovering: false });
 });
 
+// Drag-and-drop files onto the Bubble to stage for sending.
+// (This avoids issues with the click-through Live2D window.)
+shell.addEventListener("dragenter", (ev) => {
+  ev.preventDefault();
+  shell.classList.add("is-drop-target");
+});
+
+shell.addEventListener("dragover", (ev) => {
+  ev.preventDefault();
+  shell.classList.add("is-drop-target");
+});
+
+shell.addEventListener("dragleave", () => {
+  shell.classList.remove("is-drop-target");
+});
+
+shell.addEventListener("drop", async (ev) => {
+  ev.preventDefault();
+  shell.classList.remove("is-drop-target");
+
+  const dt = ev.dataTransfer;
+  const file = dt?.files?.[0];
+  const filePath = (file as any)?.path as string | undefined;
+  if (!filePath) return;
+
+  try {
+    await window.clawdoll.stageFile({ filePath });
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error("stageFile failed", e);
+  }
+});
+
 window.clawdoll.onGatewayState((gatewayState) => {
   state.sessionKey = gatewayState.sessionKey;
 });
 
 window.clawdoll.onUiChatStatus((event) => {
   handleUiChatStatus(event);
+});
+
+window.clawdoll.onFileDraft((draft) => {
+  showFileDraft(draft);
 });
 
 window.clawdoll.onSettings((settings) => {

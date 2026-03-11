@@ -33,9 +33,13 @@ const elements = {
   live2dReset: mustElement<HTMLButtonElement>("live2d-reset"),
   ttsEnabled: mustElement<HTMLInputElement>("tts-enabled"),
   ttsVoice: mustElement<HTMLInputElement>("tts-voice"),
+  ttsVersion: mustElement<HTMLSelectElement>("tts-version"),
+  ttsGpt: mustElement<HTMLSelectElement>("tts-gpt"),
+  ttsSovits: mustElement<HTMLSelectElement>("tts-sovits"),
   ttsRate: mustElement<HTMLInputElement>("tts-rate"),
   ttsRateVal: mustElement<HTMLElement>("tts-rate-val"),
   ttsTest: mustElement<HTMLButtonElement>("tts-test"),
+  ttsWebui: mustElement<HTMLButtonElement>("tts-webui"),
   statusLine: mustElement<HTMLElement>("status-line"),
   sessionLine: mustElement<HTMLElement>("session-line"),
   messages: mustElement<HTMLElement>("messages"),
@@ -45,7 +49,10 @@ const elements = {
   lastRunState: mustElement<HTMLElement>("last-runstate"),
   clickThroughToggle: mustElement<HTMLButtonElement>("click-through-toggle"),
   alwaysOnTopToggle: mustElement<HTMLButtonElement>("always-on-top-toggle"),
-  quitButton: mustElement<HTMLButtonElement>("quit-button")
+  quitButton: mustElement<HTMLButtonElement>("quit-button"),
+  sessionSelect: mustElement<HTMLSelectElement>("session-select"),
+  sessionRefresh: mustElement<HTMLButtonElement>("session-refresh"),
+  sessionApply: mustElement<HTMLButtonElement>("session-apply")
 };
 
 const state = {
@@ -57,7 +64,11 @@ const state = {
   messages: [] as UiMessage[],
   streamRuns: new Map<string, UiMessage>(),
   lastRunId: "none",
-  lastRunState: "idle"
+  lastRunState: "idle",
+  gptSovitsWeights: { gpt: [] as string[], sovits: [] as string[] },
+  gptSovitsWeightsLoaded: false,
+  gptSovitsWeightsLoading: null as Promise<void> | null,
+  sessionsList: [] as string[]
 };
 
 function renderMessages(): void {
@@ -133,10 +144,61 @@ function updateRunStatus(runId: string | null | undefined, runState: string): vo
   elements.lastRunState.textContent = state.lastRunState;
 }
 
+function syncSessionUI(): void {
+  const active = state.settings?.sessionKey || state.gateway?.sessionKey || state.bootstrap?.gateway.sessionKey || "";
+  const options = state.sessionsList || [];
+
+  elements.sessionSelect.innerHTML = "";
+  // Put active session first as a convenience.
+  const unique = Array.from(new Set([active, ...options].filter(Boolean)));
+  for (const key of unique) {
+    const opt = document.createElement("option");
+    opt.value = key;
+    opt.textContent = key;
+    elements.sessionSelect.appendChild(opt);
+  }
+  if (active && unique.includes(active)) {
+    elements.sessionSelect.value = active;
+  }
+}
+
 function updateSettings(next: AppSettingsSnapshot): void {
   state.settings = next;
   syncBubbleUI(next);
   syncTtsUI(next);
+  syncSessionUI();
+}
+
+function fillSelect(el: HTMLSelectElement, items: string[], current?: string): void {
+  const value = current || "";
+  const options = ["", ...items];
+  el.innerHTML = "";
+  for (const item of options) {
+    const opt = document.createElement("option");
+    opt.value = item;
+    opt.textContent = item ? item.split("/").pop() || item : "(default)";
+    el.appendChild(opt);
+  }
+  el.value = options.includes(value) ? value : "";
+}
+
+async function ensureWeightsLoaded(): Promise<void> {
+  if (state.gptSovitsWeightsLoaded) return;
+  if (state.gptSovitsWeightsLoading) return state.gptSovitsWeightsLoading;
+
+  state.gptSovitsWeightsLoading = (async () => {
+    try {
+      const version = state.settings?.tts?.modelVersion || "v2";
+      state.gptSovitsWeights = await window.clawdoll.listGptSovitsWeights(version);
+      state.gptSovitsWeightsLoaded = true;
+    } catch {
+      state.gptSovitsWeightsLoaded = false;
+    } finally {
+      state.gptSovitsWeightsLoading = null;
+    }
+  })();
+
+  return state.gptSovitsWeightsLoading;
 }
 
 function syncTtsUI(settings: AppSettingsSnapshot): void {
@@ -144,6 +206,14 @@ function syncTtsUI(settings: AppSettingsSnapshot): void {
   elements.ttsVoice.value = settings.tts.voice;
   elements.ttsRate.value = String(settings.tts.rate);
   elements.ttsRateVal.textContent = String(settings.tts.rate);
+
+  // Populate selects once (avoid resetting while the user is interacting).
+  elements.ttsVersion.value = settings.tts.modelVersion || "v2";
+
+  void ensureWeightsLoaded().then(() => {
+    fillSelect(elements.ttsGpt, state.gptSovitsWeights.gpt, settings.tts.gptWeightsPath);
+    fillSelect(elements.ttsSovits, state.gptSovitsWeights.sovits, settings.tts.sovitsWeightsPath);
+  });
 }
 
 async function setTtsSettings(partial: Partial<AppSettingsSnapshot["tts"]>): Promise<void> {
@@ -335,7 +405,28 @@ function bindEvents(): void {
   });
   elements.ttsVoice.addEventListener("change", () => {
     const voice = elements.ttsVoice.value.trim();
-    void setTtsSettings({ voice: voice || "Samantha" });
+    void setTtsSettings({ voice: voice || "" });
+  });
+
+  elements.ttsVersion.addEventListener("change", () => {
+    // Switch version -> reload available weights list for that version.
+    const version = elements.ttsVersion.value || "v2";
+    state.gptSovitsWeightsLoaded = false;
+    void setTtsSettings({ modelVersion: version as any, gptWeightsPath: undefined, sovitsWeightsPath: undefined }).then(() => {
+      void ensureWeightsLoaded().then(() => {
+        if (!state.settings) return;
+        fillSelect(elements.ttsGpt, state.gptSovitsWeights.gpt, state.settings.tts.gptWeightsPath);
+        fillSelect(elements.ttsSovits, state.gptSovitsWeights.sovits, state.settings.tts.sovitsWeightsPath);
+      });
+    });
+  });
+
+  elements.ttsGpt.addEventListener("change", () => {
+    void setTtsSettings({ gptWeightsPath: elements.ttsGpt.value || undefined });
+  });
+
+  elements.ttsSovits.addEventListener("change", () => {
+    void setTtsSettings({ sovitsWeightsPath: elements.ttsSovits.value || undefined });
   });
   elements.ttsRate.addEventListener("input", () => {
     elements.ttsRateVal.textContent = elements.ttsRate.value;
@@ -346,6 +437,14 @@ function bindEvents(): void {
       await window.clawdoll.speakTest();
     } catch (error) {
       appendSystemMessage(error instanceof Error ? error.message : "Speak test failed.", true);
+    }
+  });
+
+  elements.ttsWebui.addEventListener("click", async () => {
+    try {
+      await window.clawdoll.openGptSovitsWebui();
+    } catch (error) {
+      appendSystemMessage(error instanceof Error ? error.message : "Open WebUI failed.", true);
     }
   });
 
@@ -365,6 +464,33 @@ function bindEvents(): void {
   elements.alwaysOnTopToggle.addEventListener("click", async () => {
     updateWindowState(await window.clawdoll.toggleAlwaysOnTop());
   });
+  elements.sessionRefresh.addEventListener("click", async () => {
+    try {
+      const res = await window.clawdoll.listSessions(24 * 60); // last 24h
+      // Gateway returns provider-dependent shape; best-effort extract session keys.
+      const keys: string[] = Array.isArray((res as any)?.sessions)
+        ? (res as any).sessions.map((s: any) => s?.sessionKey).filter(Boolean)
+        : Array.isArray(res)
+          ? (res as any).map((s: any) => s?.sessionKey || s).filter(Boolean)
+          : [];
+      state.sessionsList = keys;
+      syncSessionUI();
+    } catch (e) {
+      appendSystemMessage(e instanceof Error ? e.message : "Failed to list sessions", true);
+    }
+  });
+
+  elements.sessionApply.addEventListener("click", async () => {
+    try {
+      const key = elements.sessionSelect.value.trim();
+      if (!key) return;
+      await window.clawdoll.setSessionKey({ sessionKey: key });
+      appendSystemMessage(`Session switched: ${key}`);
+    } catch (e) {
+      appendSystemMessage(e instanceof Error ? e.message : "Failed to set session", true);
+    }
+  });
+
   elements.quitButton.addEventListener("click", () => {
     void window.clawdoll.quit();
   });

@@ -55,12 +55,12 @@
         </div>
         <div class="live2d-tune-row">
           <label>Offset X</label>
-          <input id="live2d-x" type="range" min="-300" max="300" step="1" value="0" />
+          <input id="live2d-x" type="range" min="-800" max="800" step="1" value="0" />
           <code id="live2d-x-val">0</code>
         </div>
         <div class="live2d-tune-row">
           <label>Offset Y</label>
-          <input id="live2d-y" type="range" min="-300" max="300" step="1" value="0" />
+          <input id="live2d-y" type="range" min="-800" max="800" step="1" value="0" />
           <code id="live2d-y-val">0</code>
         </div>
         <div class="live2d-tune-actions">
@@ -76,8 +76,25 @@
           <input id="tts-enabled" type="checkbox" checked />
         </label>
         <label class="field-stack" for="tts-voice">
-          <span>Voice</span>
-          <input id="tts-voice" type="text" value="Samantha" placeholder="Samantha" />
+          <span>Voice (ref wav path)</span>
+          <input id="tts-voice" type="text" value="Samantha" placeholder="/path/to/ref.wav" />
+        </label>
+        <label class="field-stack" for="tts-version">
+          <span>Model version</span>
+          <select id="tts-version">
+            <option value="v2">v2</option>
+            <option value="v2Pro">v2Pro</option>
+            <option value="v2ProPlus">v2ProPlus</option>
+            <option value="v4">v4</option>
+          </select>
+        </label>
+        <label class="field-stack" for="tts-gpt">
+          <span>GPT Weights (.ckpt)</span>
+          <select id="tts-gpt"></select>
+        </label>
+        <label class="field-stack" for="tts-sovits">
+          <span>SoVITS Weights (.pth)</span>
+          <select id="tts-sovits"></select>
         </label>
         <div class="live2d-tune-row">
           <label>Rate</label>
@@ -86,6 +103,19 @@
         </div>
         <div class="live2d-tune-actions">
           <button id="tts-test" class="ghost-button" type="button">Speak test</button>
+          <button id="tts-webui" class="ghost-button" type="button">Open GPT-SoVITS WebUI</button>
+        </div>
+      </section>
+
+      <section class="live2d-tune">
+        <div class="live2d-tune-title">OpenClaw session</div>
+        <label class="field-stack" for="session-select">
+          <span>Active session</span>
+          <select id="session-select"></select>
+        </label>
+        <div class="live2d-tune-actions">
+          <button id="session-refresh" class="ghost-button" type="button">Refresh sessions</button>
+          <button id="session-apply" class="ghost-button" type="button">Apply</button>
         </div>
       </section>
 

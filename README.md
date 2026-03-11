@@ -140,6 +140,46 @@ Logs intentionally redact sensitive values. Tokens and stored device tokens are 
 - `src/renderer/shared/`: shared renderer helpers
 - `src/shared/`: IPC and data contracts
 
+## TTS (GPT-SoVITS)
+
+ClawDoll now uses **GPT-SoVITS** for TTS (replacing the macOS `say` command).
+
+### Requirements
+- A running GPT-SoVITS API server (`api_v2.py`) on your machine
+- `afplay` (built into macOS) for WAV playback
+
+### Start GPT-SoVITS API (example)
+In your GPT-SoVITS environment:
+
+```bash
+python api_v2.py -a 127.0.0.1 -p 9880 -c GPT_SoVITS/configs/tts_infer.yaml
+```
+
+### Configure ClawDoll
+Set these env vars in `.env`:
+
+```bash
+# GPT-SoVITS API base URL
+CLAWDOLL_GPTSOVITS_URL=http://127.0.0.1:9880
+
+# Reference audio for the target voice (used as ref_audio_path)
+# You can also paste this path into the Drawer UI "TTS Voice" field.
+CLAWDOLL_GPTSOVITS_REF_AUDIO=/absolute/path/to/ref.wav
+
+# Optional: force language (otherwise: simple auto-detect zh/en)
+# CLAWDOLL_GPTSOVITS_TEXT_LANG=zh
+# CLAWDOLL_GPTSOVITS_PROMPT_LANG=zh
+
+# Optional: prompt text used for the reference audio
+# CLAWDOLL_GPTSOVITS_PROMPT_TEXT=...
+```
+
+### UI mapping
+- Drawer `TTS Voice` → GPT-SoVITS `ref_audio_path`
+- Drawer `TTS Rate` (120..360) → GPT-SoVITS `speed_factor` (~0.67..2.0)
+
+If the API is unreachable or the reference audio is missing, ClawDoll logs an error in the main-process console.
+
 ## Live2D (Cubism 4) model loading
 
 This MVP can load a local `.model3.json` via PixiJS + `pixi-live2d-display`.

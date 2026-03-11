@@ -9,6 +9,14 @@
   <body>
     <main class="bubble-shell" id="bubble-shell">
       <div class="bubble-stack" id="bubble-stack">
+        <div id="bubble-status" class="bubble-status is-hidden" aria-live="polite">
+          <span id="bubble-status-label" class="bubble-status-label">Preparing reply</span>
+          <span id="bubble-status-dots" class="bubble-status-dots" aria-hidden="true">
+            <span></span>
+            <span></span>
+            <span></span>
+          </span>
+        </div>
         <form id="bubble-form" class="bubble-form">
           <input id="bubble-input" class="bubble-input" placeholder="Message…" />
           <span class="bubble-actions">
@@ -23,14 +31,22 @@
             </button>
           </span>
         </form>
-        <div id="bubble-status" class="bubble-status is-hidden" aria-live="polite">
-          <span id="bubble-status-label" class="bubble-status-label">Preparing reply</span>
-          <span id="bubble-status-dots" class="bubble-status-dots" aria-hidden="true">
-            <span></span>
-            <span></span>
-            <span></span>
-          </span>
+        <div id="file-draft" class="file-draft is-hidden">
+          <div class="file-draft-title">Send file</div>
+          <div class="file-draft-meta">
+            <img id="file-draft-icon" class="file-draft-icon" alt="" />
+            <div class="file-draft-meta-text">
+              <div id="file-draft-name" class="file-draft-name">(none)</div>
+              <div id="file-draft-size" class="file-draft-size"></div>
+            </div>
+          </div>
+          <input id="file-draft-caption" class="file-draft-caption" placeholder="Add a message (optional)…" />
+          <div class="file-draft-actions">
+            <button id="file-draft-cancel" class="ghost" type="button">Cancel</button>
+            <button id="file-draft-send" class="primary" type="button">Send</button>
+          </div>
         </div>
+
         <div class="bubble-bottom-controls" aria-hidden="true">
           <div class="bubble-dragbar"></div>
         </div>

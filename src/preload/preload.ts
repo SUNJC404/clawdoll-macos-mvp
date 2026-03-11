@@ -22,6 +22,9 @@ const api: ClawdollApi = {
   getTtsSettings: () => ipcRenderer.invoke("tts:get-settings"),
   setTtsSettings: (input) => ipcRenderer.invoke("tts:set-settings", input),
   speakTest: () => ipcRenderer.invoke("tts:speak-test"),
+  stopTts: () => ipcRenderer.invoke("tts:stop"),
+  openGptSovitsWebui: () => ipcRenderer.invoke("gptsovits:webui-open"),
+  listGptSovitsWeights: (version?: string) => ipcRenderer.invoke("gptsovits:list-weights", version),
   setLive2DTransform: (input) => ipcRenderer.invoke("live2d:set-transform", input),
   resetLive2DTransform: () => ipcRenderer.invoke("live2d:reset-transform"),
   setBubbleConfig: (input) => ipcRenderer.invoke("settings:set-bubble-config", input),
@@ -39,6 +42,7 @@ const api: ClawdollApi = {
   sendChat: (input) => ipcRenderer.invoke("gateway:send", input),
   abortChat: (input) => ipcRenderer.invoke("gateway:abort", input),
   listSessions: (activeMinutes?: number) => ipcRenderer.invoke("gateway:sessions-list", activeMinutes),
+  setSessionKey: (input) => ipcRenderer.invoke("gateway:set-session-key", input),
   openDrawer: () => ipcRenderer.invoke("window:open-drawer"),
   toggleDrawer: (open: boolean) => ipcRenderer.invoke("window:toggle-drawer", open),
   setHoverState: (input) => ipcRenderer.invoke("overlay:set-hover-state", input),
@@ -52,7 +56,13 @@ const api: ClawdollApi = {
   onSettings: (listener: (settings: AppSettingsSnapshot) => void) => subscribe("settings:update", listener),
   onLive2DTransform: (listener: (state: Live2DTransform) => void) => subscribe("live2d:transform", listener),
   onTtsState: (listener) => subscribe("tts:state", listener),
-  importLive2DModel: () => ipcRenderer.invoke("live2d:import-model")
+  importLive2DModel: () => ipcRenderer.invoke("live2d:import-model"),
+
+  openBubble: () => ipcRenderer.invoke("window:open-bubble"),
+  stageFile: (input) => ipcRenderer.invoke("file:stage", input),
+  sendStagedFile: (input) => ipcRenderer.invoke("file:send", input),
+  onFileDraft: (listener) => subscribe("ui:file-draft", listener),
+  onDollResizeHint: (listener) => subscribe("ui:doll-resize-hint", () => listener())
 };
 
 contextBridge.exposeInMainWorld("clawdoll", api);

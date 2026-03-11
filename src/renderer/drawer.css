@@ -1,14 +1,32 @@
 :root {
-  color-scheme: dark;
+  /* Follow system appearance */
+  color-scheme: light dark;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-  --ink: #f7f3ea;
-  --muted: rgba(247, 243, 234, 0.72);
-  --line: rgba(255, 255, 255, 0.08);
-  --panel: rgba(255, 255, 255, 0.04);
-  --accent: #ff9151;
-  --teal: #74ddd6;
-  --shadow: 0 24px 60px rgba(2, 4, 10, 0.4);
-  font-family: "Avenir Next", "Helvetica Neue", sans-serif;
+
+  /* Light (default) */
+  --ink: rgba(20, 22, 26, 0.92);
+  --muted: rgba(20, 22, 26, 0.58);
+  --line: rgba(15, 18, 24, 0.12);
+  --panel: rgba(255, 255, 255, 0.62);
+  --panel-strong: rgba(255, 255, 255, 0.78);
+  --accent: #0a84ff; /* system blue */
+  --teal: #0a84ff;
+  --shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
+
+  --glass-blur: 36px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: rgba(247, 243, 234, 0.92);
+    --muted: rgba(247, 243, 234, 0.70);
+    --line: rgba(255, 255, 255, 0.12);
+    --panel: rgba(18, 22, 30, 0.55);
+    --panel-strong: rgba(18, 22, 30, 0.72);
+    --accent: #0a84ff;
+    --teal: #0a84ff;
+    --shadow: 0 26px 70px rgba(0, 0, 0, 0.45);
+  }
 }
 
 * {
@@ -21,10 +39,22 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background:
-    radial-gradient(circle at top right, rgba(116, 221, 214, 0.1), transparent 24%),
-    linear-gradient(180deg, #131a24, #0c1017 72%);
+  background: transparent;
   color: var(--ink);
+}
+
+/* Liquid glass background */
+body {
+  /* Stronger blur for the Controls panel (System Settings-like glass) */
+  background: rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(var(--glass-blur)) saturate(2.2) contrast(1.05);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(2.2) contrast(1.05);
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    background: rgba(10, 12, 16, 0.30);
+  }
 }
 
 body {
@@ -70,7 +100,7 @@ button {
   font-size: 0.76rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--teal);
+  color: var(--muted);
 }
 
 .title-block h1 {
@@ -92,13 +122,15 @@ button {
 
 .ghost-button,
 .danger-button {
-  border-radius: 999px;
-  padding: 0.62rem 0.92rem;
+  border-radius: 10px;
+  padding: 0.55rem 0.78rem;
   border: 1px solid var(--line);
-  background: rgba(18, 23, 34, 0.78);
+  background: var(--panel);
   color: var(--ink);
   cursor: pointer;
   transition: transform 120ms ease, border-color 120ms ease, background 120ms ease;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .ghost-button:hover,
@@ -114,16 +146,16 @@ button {
 
 .window-tune,
 .live2d-tune {
-  border-radius: 24px;
+  border-radius: 16px;
   border: 1px solid var(--line);
-  background:
-    linear-gradient(180deg, rgba(17, 23, 35, 0.96), rgba(8, 11, 18, 0.92)),
-    rgba(12, 16, 26, 0.9);
+  background: var(--panel-strong);
   box-shadow: var(--shadow);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  backdrop-filter: blur(18px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
 }
 
 .live2d-tune-title {
@@ -172,13 +204,25 @@ button {
   font-size: 12px;
 }
 
-.field-stack input[type="text"] {
+.field-stack input[type="text"],
+.field-stack select {
   width: 100%;
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid var(--line);
-  background: rgba(18, 23, 34, 0.78);
+  background: var(--panel);
   color: var(--ink);
-  padding: 0.66rem 0.8rem;
+  padding: 0.6rem 0.7rem;
+  outline: none;
+}
+
+.field-stack select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 18px) calc(50% - 2px), calc(100% - 13px) calc(50% - 2px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
 }
 
 .hint {
@@ -189,12 +233,12 @@ button {
 
 .run-status,
 .history-panel {
-  border-radius: 24px;
+  border-radius: 16px;
   border: 1px solid var(--line);
-  background:
-    linear-gradient(180deg, rgba(17, 23, 35, 0.96), rgba(8, 11, 18, 0.92)),
-    rgba(12, 16, 26, 0.9);
+  background: var(--panel-strong);
   box-shadow: var(--shadow);
+  backdrop-filter: blur(18px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
 }
 
 .run-status {

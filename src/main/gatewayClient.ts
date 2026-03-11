@@ -36,6 +36,7 @@ interface GatewayClientOptions {
   secrets: SecretStore;
   onEvent: (event: GatewayEventEnvelope) => void;
   onState: (state: GatewayStateSnapshot) => void;
+  resolveSessionKey?: () => string;
 }
 
 function asErrorMessage(error: unknown): string {
@@ -69,13 +70,14 @@ export class GatewayClient {
 
   constructor(private readonly options: GatewayClientOptions) {
     this.identity = loadOrCreateDeviceIdentity(`${this.options.userDataPath}/device-identity.json`);
+    const resolveSession = this.options.resolveSessionKey || resolveSessionKey;
     this.latestState = {
       status: "disconnected",
       detail: "Idle",
       authSource: "missing",
       deviceId: this.identity.deviceId,
       gatewayUrl: resolveGatewayUrl(),
-      sessionKey: resolveSessionKey(),
+      sessionKey: resolveSession(),
       clientId: CLIENT_ID,
       clientVersion: CLIENT_VERSION,
       hasEnvToken: Boolean(process.env.OPENCLAW_GATEWAY_TOKEN?.trim()),
@@ -89,7 +91,8 @@ export class GatewayClient {
 
   async refreshBootstrapState(): Promise<GatewayStateSnapshot> {
     const gatewayUrl = resolveGatewayUrl();
-    const sessionKey = resolveSessionKey();
+    const resolveSession = this.options.resolveSessionKey || resolveSessionKey;
+    const sessionKey = resolveSession();
     const hasEnvToken = Boolean(process.env.OPENCLAW_GATEWAY_TOKEN?.trim());
     const deviceToken = await this.options.secrets.get(this.deviceTokenAccount(gatewayUrl));
     this.latestState = {
@@ -136,7 +139,7 @@ export class GatewayClient {
   async loadHistory(limit = 100): Promise<GatewayHistoryResponse> {
     logMain("gateway", "chat.history requested", { limit });
     const response = (await this.request("chat.history", {
-      sessionKey: resolveSessionKey(),
+      sessionKey: (this.options.resolveSessionKey || resolveSessionKey)(),
       limit
     })) as GatewayHistoryResponse;
     logMain("gateway", "chat.history received", { count: response.messages.length });
@@ -146,11 +149,11 @@ export class GatewayClient {
   async sendChat(params: { sessionKey?: string; message: string; thinking?: string; deliver?: boolean; timeoutMs?: number }): Promise<GatewaySendAck> {
     logMain("gateway", "chat.send requested", {
       deliver: params.deliver ?? true,
-      sessionBound: Boolean(params.sessionKey ?? resolveSessionKey()),
+      sessionBound: Boolean(params.sessionKey ?? (this.options.resolveSessionKey || resolveSessionKey)()),
       timeoutMs: params.timeoutMs ?? 120000
     });
     const response = await this.request("chat.send", {
-      sessionKey: params.sessionKey ?? resolveSessionKey(),
+      sessionKey: params.sessionKey ?? (this.options.resolveSessionKey || resolveSessionKey)(),
       message: params.message,
       thinking: params.thinking ?? "low",
       deliver: params.deliver ?? true,
@@ -165,7 +168,7 @@ export class GatewayClient {
 
   async abortChat(params?: { sessionKey?: string; runId?: string }): Promise<unknown> {
     return this.request("chat.abort", {
-      sessionKey: params?.sessionKey ?? resolveSessionKey(),
+      sessionKey: params?.sessionKey ?? (this.options.resolveSessionKey || resolveSessionKey)(),
       runId: params?.runId
     });
   }

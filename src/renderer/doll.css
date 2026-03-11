@@ -44,6 +44,14 @@ body {
   transition: outline-color 120ms ease;
 }
 
+/* Show window bounds during resize for easier tuning */
+.canvas-wrap.show-bounds {
+  outline: 3px dashed rgba(255, 255, 255, 0.92);
+  outline-offset: -2px;
+  background: rgba(160, 160, 160, 0.22); /* semi-transparent gray to reveal window area */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
 .canvas-wrap:hover {
   outline-color: rgba(255, 255, 255, 0.10);
 }
